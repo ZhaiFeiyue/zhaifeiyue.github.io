@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve — Feiyue KB</title>
+<title>Large Language Model based Multi-Agents: A Survey of Progress and Challenges — Feiyue KB</title>
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
@@ -195,217 +195,123 @@ h1, h2, h3, h4, h5, h6 { scroll-margin-top: 60px; }
 </nav>
 
 <div class="w">
-<h1 id="page-title">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</h1>
-<div class="card-meta"><span class="badge badge-model">model</span> 2403.0231</div>
-<div class="card-tags" style="margin-bottom:16px"><span class="tag">llm-inference</span><span class="tag">scheduling</span><span class="tag">chunked-prefill</span><span class="tag">throughput-latency</span><span class="tag">roofline</span></div>
+<h1 id="page-title">Large Language Model based Multi-Agents: A Survey of Progress and Challenges</h1>
+<div class="card-meta"><span class="badge badge-agent">agent</span> 2402.01680</div>
+<div class="card-tags" style="margin-bottom:16px"><span class="tag">multi-agent</span><span class="tag">survey</span><span class="tag">agent-communication</span><span class="tag">world-simulation</span><span class="tag">orchestration</span></div>
 <div class="link-area" style="border-top:none;margin-top:0">
-<a href="/overview/model.html">← model Survey</a>
-<a href="https://arxiv.org/abs/2403.0231" target="_blank">Source ↗</a>
+<a href="/papers/2402.01680.html">← Synthesis</a>
+<a href="/overview/agent.html">← agent Survey</a>
+<a href="https://arxiv.org/abs/2402.01680" target="_blank">Source ↗</a>
 </div>
 <div class="detail-content">
 
-<h1 id="sarathi-serve-—-l2-深度蒸馏">Sarathi-Serve — L2 深度蒸馏 <a class="heading-anchor" href="#sarathi-serve-—-l2-深度蒸馏" aria-label="Link to sarathi-serve-—-l2-深度蒸馏">#</a></h1>
+<h1 id="large-language-model-based-multi-agents-a-survey-of-progress-and-challenges-—-l2">Large Language Model based Multi-Agents: A Survey of Progress and Challenges — L2 <a class="heading-anchor" href="#large-language-model-based-multi-agents-a-survey-of-progress-and-challenges-—-l2" aria-label="Link to large-language-model-based-multi-agents-a-survey-of-progress-and-challenges-—-l2">#</a></h1>
 
 <h2 id="1-tl-dr">1. TL;DR <a class="heading-anchor" href="#1-tl-dr" aria-label="Link to 1-tl-dr">#</a></h2>
 
-<p>在线 LLM serving 中,prefill(计算受限)与 decode(内存受限)交织导致吞吐-延迟二选一。Sarathi-Serve 用 chunked-prefill + stall-free batching:把长 prefill 切成受 token budget 约束的小块,piggyback 到 decode 批次而不打断 decode。Mistral-7B 提升 2.6×、Falcon-180B 提升 6.9× serving capacity。</p>
+<p>A taxonomic survey that dissects LLM-based multi-agent (LLM-MA) systems along four axes — agents-environment interface, agent profiling, communication, and capability acquisition — then maps the field into two application streams (problem-solving vs world-simulation) and five open challenges. No equations, purely organizing schema.</p>
 
 <h2 id="2-q1-q2-q3">2. Q1 / Q2 / Q3 <a class="heading-anchor" href="#2-q1-q2-q3" aria-label="Link to 2-q1-q2-q3">#</a></h2>
 
-<h3 id="q1-—-痛点-痛点">Q1 — 痛点 (痛点) <a class="heading-anchor" href="#q1-—-痛点-痛点" aria-label="Link to q1-—-痛点-痛点">#</a></h3>
+<p><strong>Q1 — 痛点 (the gap).</strong> Single-LLM agents were being extended into systems of many collaborating agents (software teams, robot swarms, 25→17,945-agent societies), but this growth happened as scattered independent efforts. There was no systematic review to position, differentiate, and connect the design choices, so a practitioner had no shared vocabulary for "how do these agents perceive their world / get their roles / talk / improve?" The survey's stated reader questions are verbatim: "What domains and environments do LLM-based multi-agents simulate? How are these agents profiled and how do they communicate? What mechanisms contribute to the growth of agents' capacities?"</p>
 
-<p>现有 LLM serving 调度器在<strong>吞吐与延迟之间存在硬性权衡</strong>,根源是每个请求分两阶段:</p>
-
-<ul>
-<li><strong>Prefill</strong>:并行处理整个 prompt,算力饱和(compute-bound),batching 几乎无增益。</li>
-<li><strong>Decode</strong>:每步只处理 1 个 token,内存带宽受限(memory-bound),batching 带来近线性吞吐提升。</li>
-</ul>
-
-<p>两类现有调度器各有致命缺陷:</p>
-<ul>
-<li><strong>Prefill-prioritizing</strong>(Orca / vLLM):贪婪地把新请求的 prefill 插进运行批次,一个含长 prompt 的 prefill iteration 可耗时数秒,导致正在运行的 decode 出现 <strong>generation stall</strong>(TBT 尾延迟飙升)。</li>
-<li><strong>Decode-prioritizing</strong>(FasterTransformer):跑完所有 decode 才接纳新 prefill,TBT 低但很多 iteration 批量很小、算力浪费,吞吐低。</li>
-</ul>
-
-<h3 id="q2-—-方法-方法">Q2 — 方法 (方法) <a class="heading-anchor" href="#q2-—-方法-方法" aria-label="Link to q2-—-方法-方法">#</a></h3>
-
-<p>利用 decode 批次的<strong>算术强度 slack</strong>(memory-bound 时算力空闲),把 prefill 拆块塞进 decode 批次:</p>
+<p><strong>Q2 — 方法 (the schema).</strong> The paper's contribution is a four-aspect decomposition applied uniformly to ~30 surveyed systems (see §3):</p>
 
 <ol>
-<li><strong>Chunked-prefills</strong>:长 prompt 的 prefill 分成多个 chunk,跨多个 iteration 计算(来自前作 Sarathi)。</li>
-<li><strong>Stall-free batching</strong>(Algorithm 3):先按 SLO 算出每个 batch 的 token budget τ;每个 iteration 先装满所有正在跑的 decode,再放至多一个正在进行的 prefill chunk,最后在剩余预算内接纳新请求。decode 永不被 prefill 打断。</li>
-<li><strong>Token budget 决策</strong>:budget 越小 TBT 越低,但过度切块引入两种 overhead — (a) GPU 利用率降低,(b) attention 反复读取前序 chunk 的 KV-cache。还须避开 <strong>tile-quantization</strong> 效应(batch token 数须为 tile size 的倍数)。</li>
+<li><strong>Agents-Environment Interface</strong> — Sandbox / Physical / None.</li>
+<li><strong>Agent Profiling</strong> — Pre-defined / Model-Generated / Data-Derived.</li>
+<li><strong>Agent Communication</strong> — three paradigms (Cooperative / Debate / Competitive) × four structures (Layered / Decentralized / Centralized / Shared Message Pool) × content (mostly text).</li>
+<li><strong>Agent Capability Acquisition</strong> — feedback source (Environment / Agent-interaction / Human / None) + adjustment strategy (Memory / Self-Evolution / Dynamic Generation).</li>
 </ul>
 
-<p><strong>核心技术壁垒</strong>:并非"切块"这个动作,而是把 token budget 校准到 decode iteration 的<strong>内存受限拐点之下</strong>——既榨干 decode 的算力 slack、又不越过 compute-bound 阈值触发 TBT 爆炸(naive full-prefill hybrid 会把 TBT 抬高 28.3×)。同时预算须落在 tile-size 倍数上,否则单个多余 token 就带来一整块 tile 的浪费(257 vs 256 → +32% prefill 时间)。这个"贴着两个物理边界走"的联合校准是最难复制的洞见。</p>
+<p>Two application streams are then classified against this schema: <strong>Problem Solving</strong> (software dev, embodied agents, science experiments, science debate) and <strong>World Simulation</strong> (society, gaming, psychology, economy, recommender systems, policy, disease).</p>
 
-<h3 id="q3-—-结果-结果">Q3 — 结果 (结果) <a class="heading-anchor" href="#q3-—-结果-结果" aria-label="Link to q3-—-结果-结果">#</a></h3>
+<p>The <strong>核心技术壁垒</strong> of this survey is not an algorithm but the <em>self-consistent classification schema itself</em> — specifically the discovery that the same four axes cleanly separate two philosophically opposite goals (converging to a correct answer vs. faithfully diverging into realistic emergent behavior), which is why Table 1's World-Simulation rows can legitimately carry "-" for communication paradigm while Problem-Solving rows never do. See §7.</p>
 
-<ul>
-<li>Serving capacity(满足 SLO 前提下的最大 QPS)全面超越 Orca 与 vLLM。</li>
-<li>严格 SLO 下最高 <strong>3.2×</strong> vs Orca(Mistral-7B, openchat);宽松 SLO 下最高 <strong>2.7×</strong> vs vLLM(Yi-34B, openchat)。</li>
-<li>Falcon-180B 端到端 <strong>6.9×</strong>,主要得益于均匀 iteration 计算减少 pipeline bubble。</li>
-<li>消融显示 chunked-prefill 与 hybrid-batching 二者<strong>互补</strong>,单用任一都会在某一维度退化。</li>
-</ul>
+<p><strong>Q3 — 结果 (what it delivers).</strong> A row-by-row Table 1 categorization of the surveyed works, a Table 2 dataset/benchmark index, a review of three frameworks (MetaGPT, CAMEL, AutoGen), and six named challenges (multi-modal, hallucination cascade, collective intelligence, scaling/orchestration, evaluation, applications-and-beyond). No quantitative metric is proposed or measured; there are zero equations.</p>
 
 <h2 id="3-架构-方法图">3. 架构 / 方法图 <a class="heading-anchor" href="#3-架构-方法图" aria-label="Link to 3-架构-方法图">#</a></h2>
 
-<p>Sarathi-Serve 的核心是调度策略的对比,而非新的模型结构。下图给出四种调度策略在同一时间线上的行为对比(A/B 处于 decode,C/D 随后到达):</p>
+<p>The survey's own Figure 2 is the load-bearing architecture diagram — it organizes an LLM-MA system around the four §3 aspects.</p>
 
-<p><img src="/assets/2403.02310/fig4.png" alt="Figure 4: 四种调度策略的时间线对比"></p>
+<p><img src="/assets/2402.01680/fig2.png" alt="Figure 2: Architecture of LLM-MA systems organized around four aspects"></p>
 
-<p><em>Paper's Figure 4.</em> vLLM 把尽可能多的 prefill 排在恢复 decode 之前,产生 generation stall;Orca 支持 hybrid batch 但含长 prompt 的批次执行时间仍高,无法消除 stall;FasterTransformer 跑完 decode 才排新 prefill,无 stall 但批量小、吞吐低;Sarathi-Serve 把 C 的 prefill 切成 $p_0,p_1$ 两块,与 A/B 的 decode 合批,既不停 decode 也不停 prefill。</p>
+<p><em>Paper's Figure 2, verbatim (caption: "The Architecture of LLM-MA Systems.").</em> This is the spine of the entire survey: interface (how agents perceive the world), profiling (how each agent gets a role), communication (how agents exchange messages), and capability acquisition (how agents improve). Every later table column and every application subsection is an instantiation of one of these four boxes.</p>
 
-<p>宏观的两难关系由 Figure 2 概括:</p>
+<p>Figure 3 zooms into the communication box, showing the four canonical topologies.</p>
 
-<p><img src="/assets/2403.02310/fig2.png" alt="Figure 2: 吞吐-延迟权衡与调度策略"></p>
+<p><img src="/assets/2402.01680/fig3.png" alt="Figure 3: The four agent communication structures"></p>
 
-<p><em>Paper's Figure 2.</em> 优先 prefill → 高吞吐但牺牲 TBT 尾延迟;优先 decode → 反之。Sarathi-Serve 通过 stall-free batching 同时拿到高吞吐与低 TBT。读者应注意 Sarathi-Serve 位于两条曲线的"帕累托前沿之外"。</p>
+<p><em>Paper's Figure 3, verbatim (caption: "The Agent Communication Structure.").</em> Left-to-right the reader should notice the increasing centralization: Decentralized (peer-to-peer mesh, favored in world simulation) → Layered (hierarchical, favored in SOP-driven software dev) → Centralized (a coordinator node) → Shared Message Pool (MetaGPT's publish/subscribe blackboard). The structure choice is tightly coupled to the application: layered mirrors the software waterfall, decentralized mirrors real social networks.</p>
 
-<p>调度算法的控制流(Algorithm 3)可用如下状态流表示:</p>
+<p><strong>The agent loop (redrawn).</strong> The survey does not draw a per-turn loop, so the following Mermaid captures the recurring turn structure the paper describes verbally (Werewolf example in §3.1: perceive game state → act → receive environment feedback):</p>
 
 <div class="mermaid">
-flowchart TB
-    A[新 iteration: n_t ← 0] --> B[遍历 B 中已完成 prefill 的请求<br/>装入所有 decode token]
-    B --> C{存在未完成 prefill?}
-    C -->|是| D["取一个 chunk c = get_next_chunk_size(R, τ, n_t)<br/>n_t += c"]
-    C -->|否| E[接纳新请求循环]
-    D --> E
-    E --> F{"can_allocate ∧ n_t < τ ?"}
-    F -->|是, c>0| G[加入新请求 chunk<br/>n_t += c]
-    G --> F
-    F -->|否 / c=0| H[process_hybrid_batch]
-    H --> I[filter_finished_requests]
-    I --> A
+stateDiagram-v2
+    [*] --> Perceive
+    Perceive --> Act: agent reads environment / messages
+    Act --> Feedback: performs role action (kill, check, post, vote)
+    Feedback --> Adjust: environment / agent / human feedback
+    Adjust --> Perceive: Memory / Self-Evolution / Dynamic Generation
+    Adjust --> [*]: task done or no-feedback simulation
 </div>
 
-<p>顺序:先塞满 decode(保证 decode 不被延迟)→ 再放一个 ongoing prefill chunk → 最后在 τ 剩余预算内接纳新请求。</p>
+<p>The memory model in surveyed systems is: short-term = the LLM context window (in-context learning), long-term = external vector DB, episodic = communication logs (used by LTC-style self-evolution to generate fine-tuning data). Error recovery is per-system and mostly implicit — the survey notes hallucination can <em>propagate</em> across agents rather than being locally recovered (§6.2). Planning style spans the full range: predetermined workflow (MetaGPT SOP / layered), debate loops (science debate), and dynamic role generation (AutoAgents / AgentVerse). Decomposition is top-down for problem-solving (task → subtask roles) and bottom-up/emergent for world-simulation. No paper-wide step/token/tool budget is defined; scaling cost is deferred to §6.4 as an open problem.</p>
 
 <h2 id="4-作者证明">4. 作者证明 <a class="heading-anchor" href="#4-作者证明" aria-label="Link to 4-作者证明">#</a></h2>
 
-<p>本文以<strong>实证为主</strong>,唯一形式化模型是 §3.2 的 roofline。给出符号表与物理意义,并做最小检查。</p>
-
-<h3 id="符号表">符号表 <a class="heading-anchor" href="#符号表" aria-label="Link to 符号表">#</a></h3>
-
-<table>
-<tr><th>符号</th><th>含义</th></tr>
-<tr><td>$T$</td><td>算子总执行时间</td></tr>
-<tr><td>$T_{\text{math}}$</td><td>数学运算耗时</td></tr>
-<tr><td>$T_{\text{mem}}$</td><td>从 HBM 取数耗时</td></tr>
-<tr><td>$\tau$</td><td>每 batch 的 token budget</td></tr>
-<tr><td>$N$</td><td>一个 prompt 被切成的 chunk 数</td></tr>
-</table>
-
-<h3 id="方程物理意义">方程物理意义 <a class="heading-anchor" href="#方程物理意义" aria-label="Link to 方程物理意义">#</a></h3>
-
-<p>roofline 执行时间模型:</p>
-
-<p>$$T = \max(T_{\text{math}}, T_{\text{mem}})$$</p>
-
-<p>物理意义:matmul kernel 把访存与计算 overlap,取二者较慢者(用 $\max$ 而非求和)。当 $T_{\text{math}} < T_{\text{mem}}$ 为 memory-bound(decode);当 $T_{\text{math}} = T_{\text{mem}}$ 时算力与带宽利用率同时最大化,对应最优算术强度 = 设备 FLOPS/带宽比。</p>
-
-<p>chunked-prefill 的 KV-cache 重读代价:若 prompt 切成 $N$ 块,则第 $k$ 块的 KV-cache 被加载 $N-k$ 次(第 1 块读 $N-1$ 次,以此类推),计算量不变但 HBM 读增加。</p>
-
-<h3 id="最小检查-6-项">最小检查(6 项) <a class="heading-anchor" href="#最小检查-6-项" aria-label="Link to 最小检查-6-项">#</a></h3>
+<p><strong>无形式化作者证明 — 仅实证 (且本文为综述，无自有实验).</strong> This is a survey with zero equations and no analytical model; it presents no theorem, convergence guarantee, or success-rate bound of its own. The template's 6-check formal audit is therefore reported as "not applicable — no formalism to verify," with the agent-specific checks answered as evidence-of-absence:</p>
 
 <ol>
-<li><strong>量纲一致性</strong>:$T$、$T_{\text{math}}$、$T_{\text{mem}}$ 均为时间量纲,$\max$ 保持量纲一致 ✓。</li>
-<li><strong>极限行为</strong>:batch → 单 decode token 时 $T_{\text{math}} \ll T_{\text{mem}}$,$T \approx T_{\text{mem}}$,与"decode memory-bound"一致 ✓。</li>
-<li><strong>拐点自洽</strong>:理论上 A100 约 200 token 转 compute-bound,实测因高 TP 固定开销推迟到 ~500-600 token(footnote 2),模型给出的是理想上界 ✓。</li>
-<li><strong>KV 重读求和</strong>:总额外读取 $\sum_{k=1}^{N-1}(N-k) = N(N-1)/2$,随 $N$ 二次增长,解释为何"过度切块"有惩罚 ✓。</li>
-<li><strong>单调性</strong>:token budget ↓ → 每 iteration prefill token ↓ → TBT ↓,但 chunk 数 ↑ → overhead ↑,存在权衡 ✓。</li>
-<li><strong>实测锚点</strong>:Fig 5 显示 1 个 decode token 的 linear 代价 ≈ 128 prefill token,印证 $T_{\text{mem}}$ 主导下"塞进上百 prefill token 几乎免费" ✓。</li>
+<li><strong>Success-rate model / sweep matrix</strong> — none proposed. The survey <em>catalogs</em> others' results but runs no sweep over <code>(task difficulty, planning depth, tool set, backbone)</code>; the closest structured axis is the Table 1 categorization itself, which is qualitative.</li>
+<li><strong>Latency budget per turn</strong> — not modeled. The survey never claims interactive latency; §6.4 explicitly flags per-agent compute (each agent ≈ a GPT-4 call) and total resource growth as <em>unquantified</em> scaling challenges.</li>
+<li><strong>Failure-mode classification</strong> — the survey names classes qualitatively: hallucination cascade (§6.2), collective-intelligence shortfall from adjusting agents in isolation (§6.3), and cited per-system failures ([Aher et al., 2023] "hyper-accuracy distortion"; [Fan et al., 2023] agents overlook/modify refined beliefs). No dominant class is measured; the dominant <em>systemic</em> risk is argued to be cascade propagation.</li>
+<li><strong>What could have been bounded</strong> — the survey itself flags "scaling laws of multi-agents" (§6.4) as a formalization that <em>should</em> exist but does not; a success-rate-vs-#agents or accuracy-vs-communication-rounds curve is the missing quantity.</li>
+<li><strong>Monotonicity claim</strong> — the one directional finding it repeats is that larger backbones simulate humans more faithfully ([Aher et al., 2023]) yet distort more on knowledge tasks — a non-monotone capability/faithfulness relationship, notable precisely because it breaks the expected "bigger = better" trend.</li>
+<li><strong>Internal consistency</strong> — the schema is self-consistent (see §6 論證鏈): every Table 1 row is expressible in the four-axis vocabulary, and the two application streams partition without overlap.</li>
 </ul>
 
 <h2 id="5-实验与数据">5. 实验与数据 <a class="heading-anchor" href="#5-实验与数据" aria-label="Link to 5-实验与数据">#</a></h2>
 
-<h3 id="prefill-vs-decode-的-batching-行为-动机基础">Prefill vs Decode 的 batching 行为(动机基础) <a class="heading-anchor" href="#prefill-vs-decode-的-batching-行为-动机基础" aria-label="Link to prefill-vs-decode-的-batching-行为-动机基础">#</a></h3>
+<p>The survey has no self-run experiments; its "data" is the categorization tables and the field-growth plot.</p>
 
-<p><img src="/assets/2403.02310/fig3.png" alt="Figure 3: prefill/decode 吞吐 vs batch size"></p>
+<p><img src="/assets/2402.01680/fig1.png" alt="Figure 1: Rising trend of LLM-MA research papers by category over time"></p>
 
-<p><em>Paper's Figure 3 (Mistral-7B, A100, prompt=1024).</em> decode 吞吐随 batch size 近线性增长,prefill 单请求已近饱和。这是 Takeaway-1,也是整个 hybrid-batching 论证的地基:decode 有 batching slack,prefill 没有。</p>
+<p><em>Paper's Figure 1, verbatim (caption: "The rising trend in the research field of LLM-based Multi-Agents ... we count the number of papers of different types at 3-month intervals.").</em> The two top branches (Problem Solving, World Simulation) foreshadow the §4 split; the reader should notice the sharply rising leaf counts binned at 3-month intervals — the motivation-by-volume argument that justifies writing the survey.</p>
 
-<h3 id="算术强度与线性算子占比">算术强度与线性算子占比 <a class="heading-anchor" href="#算术强度与线性算子占比" aria-label="Link to 算术强度与线性算子占比">#</a></h3>
+<p><img src="/assets/2402.01680/tab1.png" alt="Table 1: Per-work categorization across the four aspects"></p>
 
-<p><img src="/assets/2403.02310/fig5.png" alt="Figure 5: prefill/decode 各算子耗时"></p>
+<p><em>Paper's Table 1, verbatim (caption: "Summary of the LLM-MA studies ... Agents-Environment Interface, Agents Profiling, Agents Communication and Agents Capability Acquisition. '-' denotes ... not specifically mentioned").</em> This is the survey's central artifact. The load-bearing pattern: Problem-Solving rows always carry a communication paradigm (Cooperative/Debate/Competitive), while several influential World-Simulation rows (e.g. [Park et al., 2023] generative agents, [Aher et al., 2023]) carry "-" for both Paradigm and Structure — some simulations have <em>no</em> explicit inter-agent protocol at all. Note also that "Memory" is the near-universal adjustment strategy, with Self-Evolution and Dynamic Generation appearing rarely.</p>
 
-<p><em>Paper's Figure 5.</em> linear 层主导 prefill 与 decode 运行时;由于 decode 算术强度极低,1 个 decode token 的 linear 代价 ≈ 128 个 prefill token —— 这正是"可免费 piggyback prefill"的量化依据。</p>
+<p><img src="/assets/2402.01680/tab2.png" alt="Table 2: Datasets and benchmarks used in LLM-MA studies"></p>
 
-<p><img src="/assets/2403.02310/fig7.png" alt="Figure 7: 线性层执行时间 vs token 数"></p>
+<p><em>Paper's Table 2, verbatim (caption: "Datasets and Benchmarks commonly used in LLM-MA studies. ' / ' denotes the unavailability of data link.").</em> The reader should notice the asymmetry that seeds §6.5: Problem-Solving domains reuse mature benchmarks (HumanEval, MBPP, MMLU, GSM8K, StrategyQA) with live data links, whereas World-Simulation domains rely on bespoke, often link-less ("/") benchmarks (SOTOPIA, Werewolf, Gender-Discrimination) — evidence for the claimed benchmark shortfall in science-team, economic, and disease-simulation domains.</p>
 
-<p><em>Paper's Figure 7 (LLaMA2-70B, 不同 TP).</em> token 数少时执行时间被 HBM 取权重主导,在 128-512 区间几乎持平(尤其高 TP);越过临界阈值后随 token 数线性上升。这条曲线定义了 token budget 应落在的"平台区"。</p>
+<p>Concrete quantitative anchors that appear in the prose: societal-simulation scale escalates 25 → 1,000 → 8,563 / 17,945 agents within a single subsection (§4.2.1); recommender simulation Agent4Rec initializes 1,000 agents from MovieLens-1M; three frameworks are singled out (MetaGPT/CAMEL/AutoGen); 68 references; 3 figs / 2 tables / 0 eqs.</p>
 
-<h3 id="chunk-合批的增量代价">Chunk 合批的增量代价 <a class="heading-anchor" href="#chunk-合批的增量代价" aria-label="Link to chunk-合批的增量代价">#</a></h3>
-
-<p><img src="/assets/2403.02310/fig8.png" alt="Figure 8: coalescing prefill 到 decode 的增量代价"></p>
-
-<p><em>Paper's Figure 8.</em> Decode+Full-Prefill(Orca)对 decode 延迟冲击巨大;Decode+Chunked-Prefill(Sarathi-Serve)在固定 token budget 下冲击小得多,且 decode batch 越大、context 越长,相对影响越小。</p>
-
-<h3 id="capacity-主结果">Capacity 主结果 <a class="heading-anchor" href="#capacity-主结果" aria-label="Link to capacity-主结果">#</a></h3>
-
-<p><img src="/assets/2403.02310/fig9.png" alt="Figure 9: Mistral-7B / Yi-34B capacity"></p>
-
-<p><em>Paper's Figure 9.</em> 严格(SLO-S)与宽松(SLO-R)两档下,Sarathi-Serve 的可持续 QPS 一致高于 Orca/vLLM。关键现象:Orca/vLLM 往往在达到最大吞吐前就已违反 P99 TBT SLO。</p>
-
-<p><img src="/assets/2403.02310/fig10.png" alt="Figure 10: LLaMA2-70B / Falcon-180B capacity"></p>
-
-<p><em>Paper's Figure 10.</em> 带 pipeline parallelism 的大模型上,均匀 iteration 计算额外压缩了 pipeline bubble,Falcon-180B 端到端提升达 6.9×。</p>
-
-<h3 id="组件消融-互补性">组件消融(互补性) <a class="heading-anchor" href="#组件消融-互补性" aria-label="Link to 组件消融-互补性">#</a></h3>
-
-<p>Table 4(Yi-34B, TP2, 128 请求, budget 1024)显示两个组件单用都会在某维度退化,合用最佳:</p>
+<h2 id="6-論證鏈">6. 論證鏈 <a class="heading-anchor" href="#6-論證鏈" aria-label="Link to 6-論證鏈">#</a></h2>
 
 <table>
-<tr><th>Scheduler</th><th>openchat P50 TTFT</th><th>openchat P99 TBT</th><th>arxiv P50 TTFT</th><th>arxiv P99 TBT</th></tr>
-<tr><td>hybrid-batching-only</td><td>0.56</td><td>1.08</td><td>4.18</td><td>1.76</td></tr>
-<tr><td>chunked-prefills-only</td><td>1.04</td><td>0.34</td><td>4.86</td><td>0.38</td></tr>
-<tr><td>Sarathi-Serve (combined)</td><td>0.85</td><td>0.29</td><td>3.03</td><td>0.35</td></tr>
-</table>
-
-<p>hybrid-only 因长 prefill 仍造 stall → TBT 高;chunked-only 因 chunk 略低效 → TTFT 高;合用两维度都改善。</p>
-
-<h2 id="6-论证链">6. 论证链 <a class="heading-anchor" href="#6-论证链" aria-label="Link to 6-论证链">#</a></h2>
-
-<table>
-<tr><th>#</th><th>论证步骤</th><th>依据(paper 内部)</th></tr>
-<tr><td>1</td><td>prefill 计算受限、decode 内存受限,batching 只对 decode 有效</td><td>§2.2 Takeaway-1,Fig 3</td></tr>
-<tr><td>2</td><td>因此现有交织调度必然在吞吐与 TBT 间二选一(prefill-prioritizing 造 stall;decode-prioritizing 吞吐低)</td><td>§3.1 Takeaway-2,Fig 4</td></tr>
-<tr><td>3</td><td>decode 批次处于 memory-bound regime,存在算力 slack 可塞入更多 token</td><td>§3.2 Takeaway-3,Fig 5/6/7</td></tr>
-<tr><td>4</td><td>直接塞整段 prefill 会因越过 compute-bound 阈值把 TBT 抬到 28.3×,故须 chunk 并限制 token budget τ</td><td>§4.2,Fig 8</td></tr>
-<tr><td>5</td><td>在 τ 约束下先装 decode 再装 prefill chunk(stall-free),decode 永不被延迟</td><td>§4.2 Algorithm 3</td></tr>
-<tr><td>6</td><td>结果:在 SLO 内 capacity 全面超越 baseline,大模型因 bubble 缩减额外获益</td><td>§5.1,Fig 9/10,Table 4</td></tr>
+<tr><th>#</th><th>Claim (paper-internal)</th><th>Support within the paper</th></tr>
+<tr><td>1</td><td>Single LLM agents have a capability trio: decision-making thought, tool-use, memory (§2.1).</td><td>Definitions drawn from [Weng, 2023] structure; grounds what a "single agent" can already do.</td></tr>
+<tr><td>2</td><td>Multi-agent adds value via (a) specialization into distinct agents and (b) interaction to simulate complex environments (§1).</td><td>Verbatim two-advantage claim; supported by the application breadth list (software, robots, society, policy, games).</td></tr>
+<tr><td>3</td><td>Therefore LLM-MA systems can be uniformly described by four aspects: interface, profiling, communication, capability acquisition (§3, Fig.2).</td><td>The four boxes of Fig.2; each is given a closed sub-taxonomy (3+3+[3×4]+[4+3] options).</td></tr>
+<tr><td>4</td><td>The four-aspect schema is expressive enough to categorize every surveyed work (§4, Table 1).</td><td>Table 1 fills all four aspect-columns for ~30 works with only "-" for genuinely absent elements.</td></tr>
+<tr><td>5</td><td>Applications partition into Problem-Solving (goal = correct answer) vs World-Simulation (goal = realistic emergent behavior) (§4).</td><td>§4.1 vs §4.2 subsections; contrast statement that world-sim "focus[es] on ... diverse methods of agent management" unlike cooperative problem-solving.</td></tr>
+<tr><td>6</td><td>The field's central promise — collective intelligence — is not yet realized because current Memory/Self-Evolution methods "adjust agents in isolation" (§6.3).</td><td>Candid limitation statement; motivates joint multi-agent adaptation as the key open challenge alongside scaling/orchestration (§6.4).</td></tr>
 </table>
 
 <h2 id="7-实现-cross-reference">7. 实现 cross-reference <a class="heading-anchor" href="#7-实现-cross-reference" aria-label="Link to 7-实现-cross-reference">#</a></h2>
 
-<p>实现建立在 vLLM 开源代码之上(PyTorch + xFormers 提供 matmul/attention kernel,NCCL 负责 PP/TP 通信),扩展了调度策略、chunked-prefill、pipeline parallelism 与 telemetry(§5 Implementation 段)。论文正文未给出行级代码路径,故:</p>
+<p>[实现未公开] — this is a survey; it ships no code of its own. It points to an open-source paper-tracking repository (<code>https://github.com/taichengguo/LLM_MultiAgents_Survey_Papers</code>) and reviews three external frameworks whose implementations are public: MetaGPT ([Hong et al., 2023], <code>arXiv:2308.00352</code>), CAMEL ([Li et al., 2023b], <code>arXiv:2303.17760</code>), AutoGen ([Wu et al., 2023a], <code>arXiv:2308.08155</code>). Backbone requirement noted throughout: each agent is assumed to be a strong instruction-following LLM (GPT-4-class in §6.4), and the survey does not report a minimum-model-size ablation — that sensitivity is left implicit.</p>
 
-<ul>
-<li>调度算法:见 Algorithm 3(§4.2,L1 line ~350),<code>compute_token_buget</code>、<code>get_next_chunk_size</code> 为关键函数,论文未公开其源码行号 → <strong>[实现未公开]</strong>。</li>
-<li>参考开源实现:项目对应 <code>sarathi-serve</code> / 已上游到 vLLM chunked-prefill 路径,论文未在正文给出 file:line 锚点 → <strong>[实现未公开]</strong>。</li>
-</ul>
+<p><strong>核心技术壁垒 (hardest-to-replicate insight).</strong> The durable contribution is the <em>schema's discriminative power</em>: choosing exactly these four axes (and no more) so that a single vocabulary describes two goal-opposite regimes. The subtle move is treating "None" as a first-class value for both the environment interface and the feedback source — this is what lets pure debate systems (no environment) and pure observational simulations (no feedback loop) sit in the same table as robotics stacks without breaking the taxonomy. Reproducing the survey's clarity requires reproducing that decision, not just re-listing papers.</p>
 
-<p><strong>核心技术壁垒(§7 展开)</strong>:最难复制的是 token budget 的联合校准。它必须同时满足三个约束——(1) 落在 decode 内存受限"平台区"以内(Fig 7),越界即触发 TBT 线性爆炸(naive full-prefill 达 28.3×);(2) 是 GPU tile size 的整数倍,否则 tile-quantization 让单个多余 token(257 vs 256)带来 +32% prefill 时间;(3) 满足应用的 P99 TBT SLO。论文用一次性 profiling + 取 SLO 内最大可打包 token 数来定 τ,但把它调到"贴着物理边界又不越界"依赖对具体模型/硬件的细致标定,不是照搬公式就能得到。</p>
-
-<p><strong>关键实现细节(易漏)</strong>:</p>
+<p><strong>关键实现细节 (easy-to-miss tricks).</strong></p>
 <ol>
-<li><strong>调度顺序不可换</strong>:必须先装满所有 decode,再放至多一个 ongoing prefill chunk,最后才接纳新请求;顺序保证 decode 从不被 prefill 挤占(Algorithm 3 lines 6-20)。</li>
-<li><strong>KV-cache 重读代价随 N 二次增长</strong>:$N$ 块切分总额外 HBM 读为 $N(N-1)/2$;但因 attention 只占总时间小头,过度切块的主要惩罚其实来自 linear 层利用率下降与更频繁的 allreduce 固定开销(Fig 11,§5.2)。</li>
+<li>The <strong>Shared Message Pool</strong> structure is not a generic topology but a specific MetaGPT invention (publish/subscribe by agent profile) folded into the four-structure taxonomy — miss it and you collapse it into "centralized," losing the efficiency argument.</li>
+<li>The <strong>"-" convention in Table 1</strong> is load-bearing meaning, not missing data: a "-" under Paradigm for a world-simulation row is an <em>assertion</em> that the system has no explicit inter-agent communication protocol, which is exactly the observation the survey uses to distinguish observational simulations from interactive ones.</li>
 </ul>
-
-<h2 id="appendix-模型架构图">Appendix: 模型架构图 <a class="heading-anchor" href="#appendix-模型架构图" aria-label="Link to appendix-模型架构图">#</a></h2>
-
-<p>N/A — 本文为在线 serving 调度系统(Sarathi-Serve),而非模型发布(model release)。所评测的 Mistral-7B / Yi-34B / LLaMA2-70B / Falcon-180B 均为已有开源模型(均采用 decoder-only transformer,GQA/GQA-SW attention,见 Table 1),本文未提出新的模型结构,故不附代码驱动的模型架构图。</p>
-
-<p>评测模型的关键配置(§5,Table 1):</p>
-
-<table>
-<tr><th>Model</th><th>Attention</th><th>GPU 配置</th><th>总显存(每卡)</th></tr>
-<tr><td>Mistral-7B</td><td>GQA-SW</td><td>1 A100</td><td>80GB (80GB)</td></tr>
-<tr><td>Yi-34B</td><td>GQA</td><td>2 A100 (TP2)</td><td>160GB (80GB)</td></tr>
-<tr><td>LLaMA2-70B</td><td>GQA</td><td>8 A40 (TP4-PP2)</td><td>384GB (48GB)</td></tr>
-<tr><td>Falcon-180B</td><td>GQA</td><td>4 A100 × 2 节点 (TP4-PP2)</td><td>640GB (80GB)</td></tr>
-</table>
 
 </div>
 </div>

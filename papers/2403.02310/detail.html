@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>SWE-bench: Can Language Models Resolve Real-World GitHub Issues? — Feiyue KB</title>
+<title>Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve — Feiyue KB</title>
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
@@ -195,146 +195,218 @@ h1, h2, h3, h4, h5, h6 { scroll-margin-top: 60px; }
 </nav>
 
 <div class="w">
-<h1 id="page-title">SWE-bench: Can Language Models Resolve Real-World GitHub Issues?</h1>
-<div class="card-meta"><span class="badge badge-agent">agent</span> 2310.0677</div>
-<div class="card-tags" style="margin-bottom:16px"><span class="tag">benchmark</span><span class="tag">code-agent</span><span class="tag">program-repair</span><span class="tag">long-context</span><span class="tag">retrieval</span></div>
+<h1 id="page-title">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</h1>
+<div class="card-meta"><span class="badge badge-model">model</span> 2403.02310</div>
+<div class="card-tags" style="margin-bottom:16px"><span class="tag">llm-inference</span><span class="tag">scheduling</span><span class="tag">chunked-prefill</span><span class="tag">throughput-latency</span><span class="tag">roofline</span></div>
 <div class="link-area" style="border-top:none;margin-top:0">
-<a href="/overview/agent.html">← agent Survey</a>
-<a href="https://arxiv.org/abs/2310.0677" target="_blank">Source ↗</a>
+<a href="/papers/2403.02310.html">← Synthesis</a>
+<a href="/overview/model.html">← model Survey</a>
+<a href="https://arxiv.org/abs/2403.02310" target="_blank">Source ↗</a>
 </div>
 <div class="detail-content">
 
-<h1 id="swe-bench-can-language-models-resolve-real-world-github-issues-—-l2">SWE-bench: Can Language Models Resolve Real-World GitHub Issues? — L2 <a class="heading-anchor" href="#swe-bench-can-language-models-resolve-real-world-github-issues-—-l2" aria-label="Link to swe-bench-can-language-models-resolve-real-world-github-issues-—-l2">#</a></h1>
+<h1 id="sarathi-serve-—-l2-深度蒸馏">Sarathi-Serve — L2 深度蒸馏 <a class="heading-anchor" href="#sarathi-serve-—-l2-深度蒸馏" aria-label="Link to sarathi-serve-—-l2-深度蒸馏">#</a></h1>
 
 <h2 id="1-tl-dr">1. TL;DR <a class="heading-anchor" href="#1-tl-dr" aria-label="Link to 1-tl-dr">#</a></h2>
 
-<p>A benchmark of 2294 real GitHub issue→PR tasks across 12 Python repos: given an issue and a full codebase, the model must emit a patch that passes the PR's real tests. Even with an oracle retriever handing over the exact files to edit, the best model resolves only 4.8% — localization and long-context editing, not snippet synthesis, are the wall.</p>
+<p>在线 LLM serving 中,prefill(计算受限)与 decode(内存受限)交织导致吞吐-延迟二选一。Sarathi-Serve 用 chunked-prefill + stall-free batching:把长 prefill 切成受 token budget 约束的小块,piggyback 到 decode 批次而不打断 decode。Mistral-7B 提升 2.6×、Falcon-180B 提升 6.9× serving capacity。</p>
 
 <h2 id="2-q1-q2-q3">2. Q1 / Q2 / Q3 <a class="heading-anchor" href="#2-q1-q2-q3" aria-label="Link to 2-q1-q2-q3">#</a></h2>
 
-<h3 id="q1-—-痛点-what-problem">Q1 — 痛点 (what problem) <a class="heading-anchor" href="#q1-—-痛点-what-problem" aria-label="Link to q1-—-痛点-what-problem">#</a></h3>
+<h3 id="q1-—-痛点-痛点">Q1 — 痛点 (痛点) <a class="heading-anchor" href="#q1-—-痛点-痛点" aria-label="Link to q1-—-痛点-痛点">#</a></h3>
 
-<p>Existing LM code benchmarks (HumanEval-style) are <strong>saturated and self-contained</strong>: they hand the model a docstring and ask for a few self-contained lines, verified by a couple of unit tests. That measures neither the real difficulty of software engineering nor the frontier of LM capability. Real bug-fixing requires navigating a repo with thousands of files, understanding cross-file interplay, and editing the right handful of lines "amongst a sea of context." No prior benchmark posed <em>that</em> task at scale with <em>execution-based</em> verification.</p>
+<p>现有 LLM serving 调度器在<strong>吞吐与延迟之间存在硬性权衡</strong>,根源是每个请求分两阶段:</p>
 
-<h3 id="q2-—-方法-the-approach">Q2 — 方法 (the approach) <a class="heading-anchor" href="#q2-—-方法-the-approach" aria-label="Link to q2-—-方法-the-approach">#</a></h3>
+<ul>
+<li><strong>Prefill</strong>:并行处理整个 prompt,算力饱和(compute-bound),batching 几乎无增益。</li>
+<li><strong>Decode</strong>:每步只处理 1 个 token,内存带宽受限(memory-bound),batching 带来近线性吞吐提升。</li>
+</ul>
 
-<p>Mine merged PRs that (a) resolve a linked issue and (b) contribute new tests, then keep only those that survive an <strong>execution filter</strong>: after applying the PR's test patch, at least one test must flip fail→pass, and the install/run must succeed. Each surviving task is the tuple $(P, C, T, \delta)$ — problem statement, codebase-at-base-commit, tests, gold patch. The model sees $P$ + retrieved slices of $C$ and must emit a patch $\hat\delta$; it is scored by whether every FAIL_TO_PASS and PASS_TO_PASS test passes after applying $\hat\delta$.</p>
+<p>两类现有调度器各有致命缺陷:</p>
+<ul>
+<li><strong>Prefill-prioritizing</strong>(Orca / vLLM):贪婪地把新请求的 prefill 插进运行批次,一个含长 prompt 的 prefill iteration 可耗时数秒,导致正在运行的 decode 出现 <strong>generation stall</strong>(TBT 尾延迟飙升)。</li>
+<li><strong>Decode-prioritizing</strong>(FasterTransformer):跑完所有 decode 才接纳新 prefill,TBT 低但很多 iteration 批量很小、算力浪费,吞吐低。</li>
+</ul>
 
-<p><strong>核心技术壁垒</strong>: the <em>execution-grounded, low-human-intervention construction pipeline</em> — turning noisy GitHub PRs into fair, non-trivial, reproducible tasks. The hard part is not the idea but the per-version executable-context engineering plus the log-diffing that guarantees each task has a genuine fail→pass signal and no arbitrarily-named phantom tests. This is what makes the benchmark self-refreshing over time (§7).</p>
+<h3 id="q2-—-方法-方法">Q2 — 方法 (方法) <a class="heading-anchor" href="#q2-—-方法-方法" aria-label="Link to q2-—-方法-方法">#</a></h3>
 
-<h3 id="q3-—-结果-what-happened">Q3 — 结果 (what happened) <a class="heading-anchor" href="#q3-—-结果-what-happened" aria-label="Link to q3-—-结果-what-happened">#</a></h3>
+<p>利用 decode 批次的<strong>算术强度 slack</strong>(memory-bound 时算力空闲),把 prefill 拆块塞进 decode 批次:</p>
 
-<p>SOTA models fail almost completely. Claude 2 = 4.8% resolved with oracle retrieval, 1.96% with BM25; GPT-4 = 1.7% (oracle). Fine-tuned SWE-Llama 7b/13b are competitive under oracle (3–4%) but collapse to 0.70% under BM25. More context does <strong>not</strong> help — increasing BM25 recall can <em>lower</em> resolve rate.</p>
+<ol>
+<li><strong>Chunked-prefills</strong>:长 prompt 的 prefill 分成多个 chunk,跨多个 iteration 计算(来自前作 Sarathi)。</li>
+<li><strong>Stall-free batching</strong>(Algorithm 3):先按 SLO 算出每个 batch 的 token budget τ;每个 iteration 先装满所有正在跑的 decode,再放至多一个正在进行的 prefill chunk,最后在剩余预算内接纳新请求。decode 永不被 prefill 打断。</li>
+<li><strong>Token budget 决策</strong>:budget 越小 TBT 越低,但过度切块引入两种 overhead — (a) GPU 利用率降低,(b) attention 反复读取前序 chunk 的 KV-cache。还须避开 <strong>tile-quantization</strong> 效应(batch token 数须为 tile size 的倍数)。</li>
+</ul>
+
+<p><strong>核心技术壁垒</strong>:并非"切块"这个动作,而是把 token budget 校准到 decode iteration 的<strong>内存受限拐点之下</strong>——既榨干 decode 的算力 slack、又不越过 compute-bound 阈值触发 TBT 爆炸(naive full-prefill hybrid 会把 TBT 抬高 28.3×)。同时预算须落在 tile-size 倍数上,否则单个多余 token 就带来一整块 tile 的浪费(257 vs 256 → +32% prefill 时间)。这个"贴着两个物理边界走"的联合校准是最难复制的洞见。</p>
+
+<h3 id="q3-—-结果-结果">Q3 — 结果 (结果) <a class="heading-anchor" href="#q3-—-结果-结果" aria-label="Link to q3-—-结果-结果">#</a></h3>
+
+<ul>
+<li>Serving capacity(满足 SLO 前提下的最大 QPS)全面超越 Orca 与 vLLM。</li>
+<li>严格 SLO 下最高 <strong>3.2×</strong> vs Orca(Mistral-7B, openchat);宽松 SLO 下最高 <strong>2.7×</strong> vs vLLM(Yi-34B, openchat)。</li>
+<li>Falcon-180B 端到端 <strong>6.9×</strong>,主要得益于均匀 iteration 计算减少 pipeline bubble。</li>
+<li>消融显示 chunked-prefill 与 hybrid-batching 二者<strong>互补</strong>,单用任一都会在某一维度退化。</li>
+</ul>
 
 <h2 id="3-架构-方法图">3. 架构 / 方法图 <a class="heading-anchor" href="#3-架构-方法图" aria-label="Link to 3-架构-方法图">#</a></h2>
 
-<p><img src="/assets/2310.06770/fig1.png" alt="Figure 1: issue + codebase snapshot to generated PR patch evaluated against real tests"></p>
+<p>Sarathi-Serve 的核心是调度策略的对比,而非新的模型结构。下图给出四种调度策略在同一时间线上的行为对比(A/B 处于 decode,C/D 随后到达):</p>
 
-<p><em>Paper's Figure 1, verbatim (caption: "SWE-bench sources task instances from real-world Python repositories by connecting GitHub issues to merged pull request solutions that resolve related tests. Provided with the issue text and a codebase snapshot, models generate a patch that is evaluated against real tests.").</em> The right column shows the payoff: the generated patch is not judged by string match but by whether previously-failing tests (<code>vstack_struct_col</code>, <code>euclidean_diff</code>) turn green — execution is the oracle.</p>
+<p><img src="/assets/2403.02310/fig4.png" alt="Figure 4: 四种调度策略的时间线对比"></p>
 
-<p><img src="/assets/2310.06770/fig2.png" alt="Figure 2: three-stage construction funnel — scrape, attribute filter, execution filter"></p>
+<p><em>Paper's Figure 4.</em> vLLM 把尽可能多的 prefill 排在恢复 decode 之前,产生 generation stall;Orca 支持 hybrid batch 但含长 prompt 的批次执行时间仍高,无法消除 stall;FasterTransformer 跑完 decode 才排新 prefill,无 stall 但批量小、吞吐低;Sarathi-Serve 把 C 的 prefill 切成 $p_0,p_1$ 两块,与 A/B 的 decode 合批,既不停 decode 也不停 prefill。</p>
 
-<p><em>Paper's Figure 2, verbatim (caption: "SWE-bench task instances are created from merged pull requests that resolve an issue, contributes tests, and install successfully.").</em> The funnel is the whole method: Stage I scrapes ~90k PRs from 12 popular repos; Stage II keeps only merged PRs that both resolve an issue and edit test files; Stage III keeps only those that install and produce ≥1 fail→pass test. 90k → 2294 survive.</p>
+<p>宏观的两难关系由 Figure 2 概括:</p>
 
-<p>The task loop for a single instance — construction, then model attempt, then execution scoring — is a state machine rather than a multi-turn agent (the baselines here are single-shot generators):</p>
+<p><img src="/assets/2403.02310/fig2.png" alt="Figure 2: 吞吐-延迟权衡与调度策略"></p>
+
+<p><em>Paper's Figure 2.</em> 优先 prefill → 高吞吐但牺牲 TBT 尾延迟;优先 decode → 反之。Sarathi-Serve 通过 stall-free batching 同时拿到高吞吐与低 TBT。读者应注意 Sarathi-Serve 位于两条曲线的"帕累托前沿之外"。</p>
+
+<p>调度算法的控制流(Algorithm 3)可用如下状态流表示:</p>
 
 <div class="mermaid">
-stateDiagram-v2
-    [*] --> BuildContext: checkout base_commit (codebase C)
-    BuildContext --> Retrieve: BM25 or oracle select files
-    Retrieve --> Generate: LM sees P + files, emits patch δ̂
-    Generate --> ApplyPatch: git apply δ̂
-    ApplyPatch --> FixPatch: apply failed?
-    FixPatch --> ApplyPatch: repair headers/context, retry once
-    FixPatch --> Score0: still fails → score 0
-    ApplyPatch --> RunTests: apply ok → run T
-    RunTests --> Resolved: all FAIL_TO_PASS + PASS_TO_PASS pass
-    RunTests --> Score0: any test fails/missing
-    Resolved --> [*]
-    Score0 --> [*]
+flowchart TB
+    A[新 iteration: n_t ← 0] --> B[遍历 B 中已完成 prefill 的请求<br/>装入所有 decode token]
+    B --> C{存在未完成 prefill?}
+    C -->|是| D["取一个 chunk c = get_next_chunk_size(R, τ, n_t)<br/>n_t += c"]
+    C -->|否| E[接纳新请求循环]
+    D --> E
+    E --> F{"can_allocate ∧ n_t < τ ?"}
+    F -->|是, c>0| G[加入新请求 chunk<br/>n_t += c]
+    G --> F
+    F -->|否 / c=0| H[process_hybrid_batch]
+    H --> I[filter_finished_requests]
+    I --> A
 </div>
 
-<p><strong>Memory / autonomy model</strong>: the baselines have <em>no</em> long-term memory and <em>no</em> multi-turn loop — the "context window" is the entire memory, filled by a retrieval step, and the agent gets exactly one greedy generation (Appendix D.2). There is no error-recovery branch available to the model itself; the only recovery is the harness's mechanical patch-repair step (§A.4 Step 6). Task class is <strong>open-ended repo editing</strong>; interaction is <strong>single-shot</strong>; autonomy is <strong>fully autonomous but non-interactive</strong> — which is precisely why the paper frames agent methods as future work (§7).</p>
-
-<p><img src="/assets/2310.06770/fig8.png" alt="Figure 8: individual-instance evaluation pipeline — apply prediction patch, run tests, compare to gold behavior"></p>
-
-<p><em>Paper's Figure 8, verbatim (caption: "Visualization of the evaluation pipeline at an individual task instance level. During evaluation, the Patch is model generated. A prediction .patch must be applied successfully and produce the same results as the corresponding task instance's D for task completion.").</em> Note the test set is fixed and hidden from the model — the model never sees $T$, only the issue and code, so it cannot overfit to the grader.</p>
+<p>顺序:先塞满 decode(保证 decode 不被延迟)→ 再放一个 ongoing prefill chunk → 最后在 τ 剩余预算内接纳新请求。</p>
 
 <h2 id="4-作者证明">4. 作者证明 <a class="heading-anchor" href="#4-作者证明" aria-label="Link to 4-作者证明">#</a></h2>
 
-<p><strong>无形式化作者证明 — 仅实证.</strong> This is a benchmark paper: there is no convergence, success, or generalization bound. The only formal content is the <em>symbol definitions</em> of a task instance, which are worth pinning down because the evaluation criterion rests entirely on them.</p>
+<p>本文以<strong>实证为主</strong>,唯一形式化模型是 §3.2 的 roofline。给出符号表与物理意义,并做最小检查。</p>
 
-<p><strong>Notation table</strong></p>
+<h3 id="符号表">符号表 <a class="heading-anchor" href="#符号表" aria-label="Link to 符号表">#</a></h3>
 
 <table>
-<tr><th>Symbol</th><th>Meaning</th><th>Physical meaning</th></tr>
-<tr><td>$P$</td><td>problem statement</td><td>aggregate of linked issues' titles/bodies + comments <em>before</em> the PR's first commit (leakage guard)</td></tr>
-<tr><td>$C$</td><td>codebase</td><td>repository at a specific <code>base_commit</code>; ~3010 non-test files, 438K lines on average</td></tr>
-<tr><td>$T$</td><td>tests</td><td>test patch content; the FAIL_TO_PASS + PASS_TO_PASS sets used to grade; unseen by the model</td></tr>
-<tr><td>$\delta$</td><td>gold patch</td><td>reference solution diff (non-test blocks of the PR)</td></tr>
-<tr><td>$\hat\delta$</td><td>prediction</td><td>the model-generated patch</td></tr>
+<tr><th>符号</th><th>含义</th></tr>
+<tr><td>$T$</td><td>算子总执行时间</td></tr>
+<tr><td>$T_{\text{math}}$</td><td>数学运算耗时</td></tr>
+<tr><td>$T_{\text{mem}}$</td><td>从 HBM 取数耗时</td></tr>
+<tr><td>$\tau$</td><td>每 batch 的 token budget</td></tr>
+<tr><td>$N$</td><td>一个 prompt 被切成的 chunk 数</td></tr>
 </table>
 
-<p>The grading predicate is: task solved $\iff$ after applying $\hat\delta$, every $t_i \in$ (FAIL_TO_PASS $\cup$ PASS_TO_PASS) has status <code>pass</code>. FAIL_TO_PASS certifies the issue is fixed; PASS_TO_PASS certifies nothing else broke.</p>
+<h3 id="方程物理意义">方程物理意义 <a class="heading-anchor" href="#方程物理意义" aria-label="Link to 方程物理意义">#</a></h3>
 
-<p><strong>Minimum checks (6):</strong></p>
+<p>roofline 执行时间模型:</p>
+
+<p>$$T = \max(T_{\text{math}}, T_{\text{mem}})$$</p>
+
+<p>物理意义:matmul kernel 把访存与计算 overlap,取二者较慢者(用 $\max$ 而非求和)。当 $T_{\text{math}} < T_{\text{mem}}$ 为 memory-bound(decode);当 $T_{\text{math}} = T_{\text{mem}}$ 时算力与带宽利用率同时最大化,对应最优算术强度 = 设备 FLOPS/带宽比。</p>
+
+<p>chunked-prefill 的 KV-cache 重读代价:若 prompt 切成 $N$ 块,则第 $k$ 块的 KV-cache 被加载 $N-k$ 次(第 1 块读 $N-1$ 次,以此类推),计算量不变但 HBM 读增加。</p>
+
+<h3 id="最小检查-6-项">最小检查(6 项) <a class="heading-anchor" href="#最小检查-6-项" aria-label="Link to 最小检查-6-项">#</a></h3>
 
 <ol>
-<li><strong>Metric well-defined?</strong> Yes — binary per-instance resolve; benchmark score = % resolved. Deterministic given cached ground-truth test-to-status maps (§A.4).</li>
-<li><strong>Non-triviality guaranteed?</strong> Yes — construction discards any candidate lacking ≥1 fail→pass test, so a no-op patch always fails at least one test.</li>
-<li><strong>Leakage controlled?</strong> Partly — $P$ excludes post-first-commit comments; training repos (SWE-Llama) are disjoint from eval repos; temporal split (Table 7) shows ~no before/after-2023 gap, empirically supporting the "no cheating via memorized versions" claim.</li>
-<li><strong>Fairness of hidden tests?</strong> Instances whose tests invoke functions/classes <em>first introduced by</em> $\delta$ are excluded (arbitrary naming ⇒ impossible). Instances with ImportError/AttributeError in <code>log_pre</code> are dropped.</li>
-<li><strong>Retrieval is a confound, is it measured?</strong> Yes — Table 3 reports BM25 recall vs oracle (44.4% avg at 27k); Table 4 shows resolve rate can drop as context grows, isolating localization as a distinct failure from retrieval recall.</li>
-<li><strong>What could have been bounded but wasn't?</strong> A success-rate model over (task difficulty × context length × backbone) — the paper gives the <em>empirical</em> sweep (Figure 5, Tables 5/6/7) but no analytic monotonicity claim. The clearest empirical monotonicity: resolve rate ↓ as total input length ↑.</li>
+<li><strong>量纲一致性</strong>:$T$、$T_{\text{math}}$、$T_{\text{mem}}$ 均为时间量纲,$\max$ 保持量纲一致 ✓。</li>
+<li><strong>极限行为</strong>:batch → 单 decode token 时 $T_{\text{math}} \ll T_{\text{mem}}$,$T \approx T_{\text{mem}}$,与"decode memory-bound"一致 ✓。</li>
+<li><strong>拐点自洽</strong>:理论上 A100 约 200 token 转 compute-bound,实测因高 TP 固定开销推迟到 ~500-600 token(footnote 2),模型给出的是理想上界 ✓。</li>
+<li><strong>KV 重读求和</strong>:总额外读取 $\sum_{k=1}^{N-1}(N-k) = N(N-1)/2$,随 $N$ 二次增长,解释为何"过度切块"有惩罚 ✓。</li>
+<li><strong>单调性</strong>:token budget ↓ → 每 iteration prefill token ↓ → TBT ↓,但 chunk 数 ↑ → overhead ↑,存在权衡 ✓。</li>
+<li><strong>实测锚点</strong>:Fig 5 显示 1 个 decode token 的 linear 代价 ≈ 128 prefill token,印证 $T_{\text{mem}}$ 主导下"塞进上百 prefill token 几乎免费" ✓。</li>
 </ul>
 
 <h2 id="5-实验与数据">5. 实验与数据 <a class="heading-anchor" href="#5-实验与数据" aria-label="Link to 5-实验与数据">#</a></h2>
 
-<p><img src="/assets/2310.06770/tab5.png" alt="Table 5: main resolve/apply rates, BM25 vs oracle, plus per-repo bar chart"></p>
+<h3 id="prefill-vs-decode-的-batching-行为-动机基础">Prefill vs Decode 的 batching 行为(动机基础) <a class="heading-anchor" href="#prefill-vs-decode-的-batching-行为-动机基础" aria-label="Link to prefill-vs-decode-的-batching-行为-动机基础">#</a></h3>
 
-<p><em>Paper's Table 5 (with the per-repository resolution bar chart below it).</em> The load-bearing result: every model is in the low single digits. The bar chart shows performance is wildly uneven across repos — <code>requests</code> (small codebase) is ~15% while <code>seaborn</code> is ~0% — and the models' solved-sets barely overlap (Claude 2 solves only 42% of the instances SWE-Llama 13b solves). <em>(Note: the extracted crop is from a later benchmark revision showing Claude 3 Opus / GPT-4-turbo rows; the original headline numbers in this paper are Claude 2 = 1.96% BM25 / 4.80% oracle, GPT-4 = 1.74% oracle.)</em></p>
+<p><img src="/assets/2403.02310/fig3.png" alt="Figure 3: prefill/decode 吞吐 vs batch size"></p>
 
-<p>The BM25-vs-oracle gap is the theme. BM25 at 27k retrieves a <em>superset</em> of oracle files ~40% of the time yet resolves fewer issues, and pushing context to 50k (higher recall) <em>lowers</em> Claude 2 from 1.96% → 1.22%. Localizing the edit "in a sea of tokens" is the bottleneck, not retrieval recall:</p>
+<p><em>Paper's Figure 3 (Mistral-7B, A100, prompt=1024).</em> decode 吞吐随 batch size 近线性增长,prefill 单请求已近饱和。这是 Takeaway-1,也是整个 hybrid-batching 论证的地基:decode 有 batching slack,prefill 没有。</p>
+
+<h3 id="算术强度与线性算子占比">算术强度与线性算子占比 <a class="heading-anchor" href="#算术强度与线性算子占比" aria-label="Link to 算术强度与线性算子占比">#</a></h3>
+
+<p><img src="/assets/2403.02310/fig5.png" alt="Figure 5: prefill/decode 各算子耗时"></p>
+
+<p><em>Paper's Figure 5.</em> linear 层主导 prefill 与 decode 运行时;由于 decode 算术强度极低,1 个 decode token 的 linear 代价 ≈ 128 个 prefill token —— 这正是"可免费 piggyback prefill"的量化依据。</p>
+
+<p><img src="/assets/2403.02310/fig7.png" alt="Figure 7: 线性层执行时间 vs token 数"></p>
+
+<p><em>Paper's Figure 7 (LLaMA2-70B, 不同 TP).</em> token 数少时执行时间被 HBM 取权重主导,在 128-512 区间几乎持平(尤其高 TP);越过临界阈值后随 token 数线性上升。这条曲线定义了 token budget 应落在的"平台区"。</p>
+
+<h3 id="chunk-合批的增量代价">Chunk 合批的增量代价 <a class="heading-anchor" href="#chunk-合批的增量代价" aria-label="Link to chunk-合批的增量代价">#</a></h3>
+
+<p><img src="/assets/2403.02310/fig8.png" alt="Figure 8: coalescing prefill 到 decode 的增量代价"></p>
+
+<p><em>Paper's Figure 8.</em> Decode+Full-Prefill(Orca)对 decode 延迟冲击巨大;Decode+Chunked-Prefill(Sarathi-Serve)在固定 token budget 下冲击小得多,且 decode batch 越大、context 越长,相对影响越小。</p>
+
+<h3 id="capacity-主结果">Capacity 主结果 <a class="heading-anchor" href="#capacity-主结果" aria-label="Link to capacity-主结果">#</a></h3>
+
+<p><img src="/assets/2403.02310/fig9.png" alt="Figure 9: Mistral-7B / Yi-34B capacity"></p>
+
+<p><em>Paper's Figure 9.</em> 严格(SLO-S)与宽松(SLO-R)两档下,Sarathi-Serve 的可持续 QPS 一致高于 Orca/vLLM。关键现象:Orca/vLLM 往往在达到最大吞吐前就已违反 P99 TBT SLO。</p>
+
+<p><img src="/assets/2403.02310/fig10.png" alt="Figure 10: LLaMA2-70B / Falcon-180B capacity"></p>
+
+<p><em>Paper's Figure 10.</em> 带 pipeline parallelism 的大模型上,均匀 iteration 计算额外压缩了 pipeline bubble,Falcon-180B 端到端提升达 6.9×。</p>
+
+<h3 id="组件消融-互补性">组件消融(互补性) <a class="heading-anchor" href="#组件消融-互补性" aria-label="Link to 组件消融-互补性">#</a></h3>
+
+<p>Table 4(Yi-34B, TP2, 128 请求, budget 1024)显示两个组件单用都会在某维度退化,合用最佳:</p>
 
 <table>
-<tr><th>Setting</th><th>Claude 2 % Resolved</th><th>SWE-Llama 13b % Resolved</th></tr>
-<tr><td>BM25 13k</td><td>1.96</td><td>0.70</td></tr>
-<tr><td>Oracle</td><td>4.80</td><td>4.00</td></tr>
-<tr><td>Oracle-collapsed (±15 lines)</td><td>5.9</td><td>—</td></tr>
+<tr><th>Scheduler</th><th>openchat P50 TTFT</th><th>openchat P99 TBT</th><th>arxiv P50 TTFT</th><th>arxiv P99 TBT</th></tr>
+<tr><td>hybrid-batching-only</td><td>0.56</td><td>1.08</td><td>4.18</td><td>1.76</td></tr>
+<tr><td>chunked-prefills-only</td><td>1.04</td><td>0.34</td><td>4.86</td><td>0.38</td></tr>
+<tr><td>Sarathi-Serve (combined)</td><td>0.85</td><td>0.29</td><td>3.03</td><td>0.35</td></tr>
 </table>
 
-<p>Collapsing the oracle context to just the edited lines ±15 pushes Claude 2 to 5.9% and GPT-4 from 1.3%→3.4% — direct evidence that <em>distraction</em>, not missing information, caps performance.</p>
-
-<p><img src="/assets/2310.06770/tab8.png" alt="Table 8: model-generated patches are far shorter than gold patches"></p>
-
-<p><em>Paper's Table 8, verbatim (caption: "Average edits of model generated patches in the oracle retrieval setting across successfully applied patches...").</em> Models systematically <strong>under-edit</strong>: a Claude 2 patch that applies is 19.6 lines / 1.0 files vs the gold 44.1 lines / 1.2 files, and vs 74.5 lines / 1.7 files across <em>all</em> gold patches. Combined with the §5.1 case study (sphinx-8713, where the model edits the right function but hard-codes <code>use_param=True</code> instead of checking the config), this shows the dominant failure class is <strong>shallow, greedy single-file edits</strong> — models patch the symptom, gold patches restructure.</p>
-
-<p><strong>Latency budget</strong>: not applicable — these are single-shot batch generations (greedy, one patch per instance), so the paper makes no interactive-latency claim.</p>
+<p>hybrid-only 因长 prefill 仍造 stall → TBT 高;chunked-only 因 chunk 略低效 → TTFT 高;合用两维度都改善。</p>
 
 <h2 id="6-论证链">6. 论证链 <a class="heading-anchor" href="#6-论证链" aria-label="Link to 6-论证链">#</a></h2>
 
 <table>
-<tr><th>#</th><th>Step (paper-internal)</th><th>Support</th></tr>
-<tr><td>1</td><td>Existing code benchmarks are saturated & self-contained, so they don't measure the frontier.</td><td>§1; contrast with HumanEval (few self-contained lines).</td></tr>
-<tr><td>2</td><td>Real GitHub issue→PR resolution is challenging, execution-verifiable, and self-refreshing, so it is a better testbed.</td><td>§2.3 features: cross-context editing (avg 1.7 files / 3.0 funcs), robust fail→pass tests, continual updatability.</td></tr>
-<tr><td>3</td><td>A 3-stage scrape→attribute→execution pipeline yields 2294 fair, non-trivial tasks with minimal human effort.</td><td>§2.1 + §A.3; funnel 93139 PRs → 11407 candidates → 2294 (Table 10); ~half of candidates die at execution filter.</td></tr>
-<tr><td>4</td><td>Evaluated under both BM25 and oracle retrieval, SOTA models resolve <5%.</td><td>§5 Table 5: Claude 2 4.8% oracle / 1.96% BM25; GPT-4 1.7%.</td></tr>
-<tr><td>5</td><td>The bottleneck is localization / long-context editing, not retrieval recall.</td><td>Table 4 (perf ↓ as context ↑), Figure 5 (perf ↓ as input length ↑), Table 6 (collapsed context ↑ perf).</td></tr>
-<tr><td>6</td><td>Therefore the open research direction is agents that actively gather context + tool-augmented editing.</td><td>§7 discussion explicitly calls out agent-based context identification as the exciting next step.</td></tr>
+<tr><th>#</th><th>论证步骤</th><th>依据(paper 内部)</th></tr>
+<tr><td>1</td><td>prefill 计算受限、decode 内存受限,batching 只对 decode 有效</td><td>§2.2 Takeaway-1,Fig 3</td></tr>
+<tr><td>2</td><td>因此现有交织调度必然在吞吐与 TBT 间二选一(prefill-prioritizing 造 stall;decode-prioritizing 吞吐低)</td><td>§3.1 Takeaway-2,Fig 4</td></tr>
+<tr><td>3</td><td>decode 批次处于 memory-bound regime,存在算力 slack 可塞入更多 token</td><td>§3.2 Takeaway-3,Fig 5/6/7</td></tr>
+<tr><td>4</td><td>直接塞整段 prefill 会因越过 compute-bound 阈值把 TBT 抬到 28.3×,故须 chunk 并限制 token budget τ</td><td>§4.2,Fig 8</td></tr>
+<tr><td>5</td><td>在 τ 约束下先装 decode 再装 prefill chunk(stall-free),decode 永不被延迟</td><td>§4.2 Algorithm 3</td></tr>
+<tr><td>6</td><td>结果:在 SLO 内 capacity 全面超越 baseline,大模型因 bubble 缩减额外获益</td><td>§5.1,Fig 9/10,Table 4</td></tr>
 </table>
 
 <h2 id="7-实现-cross-reference">7. 实现 cross-reference <a class="heading-anchor" href="#7-实现-cross-reference" aria-label="Link to 7-实现-cross-reference">#</a></h2>
 
-<p>Reference implementation is open-sourced at <a href="https://www.swebench.com">https://www.swebench.com</a> (data, harness, leaderboard, SWE-Llama weights); §9 states the full anonymized source (collection / evaluation / inference / SWE-Llama training) was released. No file:line citations are available from the L1 source, so specific line references are <code>[实现未公开]</code> at the L1 level, but the following are the load-bearing implementation contracts:</p>
+<p>实现建立在 vLLM 开源代码之上(PyTorch + xFormers 提供 matmul/attention kernel,NCCL 负责 PP/TP 通信),扩展了调度策略、chunked-prefill、pipeline parallelism 与 telemetry(§5 Implementation 段)。论文正文未给出行级代码路径,故:</p>
 
-<p><strong>核心技术壁垒 (elaborated)</strong> — the execution-validation engine (§A.3) is the single hardest piece to replicate. It requires (i) hand-built <strong>per-release-version conda executable contexts</strong> (not per-instance, not per-repo — release version is the sweet spot balancing install success vs manual effort), (ii) <strong>repository-specific log parsers</strong> mapping raw pytest/tox output to per-test fail/pass status, and (iii) diffing <code>log_pre</code> vs <code>log_post</code> to certify ≥1 genuine fail→pass. Get any of these wrong and tasks become either unsolvable or trivially passable. This is the moat that lets the benchmark self-refresh on future PRs.</p>
-
-<p><strong>关键实现细节 (easy-to-miss tricks):</strong></p>
-
-<ol>
-<li><strong>Patch auto-repair before scoring</strong> (§A.4 Step 6): when <code>git apply</code> of $\hat\delta$ fails, the harness strips unnecessary context lines and recomputes hunk headers, then retries once. Table 14 shows this "fix" rescues a <em>large</em> fraction of closed-model patches (GPT-4 oracle: 68.7% of applied patches needed the fix), so raw apply rates badly understate what models emit — fine-tuning (SWE-Llama) mostly fixes formatting, not reasoning.</li>
-<li><strong>Leakage guard in $P$ construction</strong> (§A.2): the problem statement aggregates only issue comments created <em>before the PR's first commit timestamp</em>, and <code>hints_text</code> (post-hoc natural-language solution hints) is collected but deliberately <strong>excluded</strong> from the experiments — a latent signal future work can exploit but the baselines do not.</li>
+<ul>
+<li>调度算法:见 Algorithm 3(§4.2,L1 line ~350),<code>compute_token_buget</code>、<code>get_next_chunk_size</code> 为关键函数,论文未公开其源码行号 → <strong>[实现未公开]</strong>。</li>
+<li>参考开源实现:项目对应 <code>sarathi-serve</code> / 已上游到 vLLM chunked-prefill 路径,论文未在正文给出 file:line 锚点 → <strong>[实现未公开]</strong>。</li>
 </ul>
+
+<p><strong>核心技术壁垒(§7 展开)</strong>:最难复制的是 token budget 的联合校准。它必须同时满足三个约束——(1) 落在 decode 内存受限"平台区"以内(Fig 7),越界即触发 TBT 线性爆炸(naive full-prefill 达 28.3×);(2) 是 GPU tile size 的整数倍,否则 tile-quantization 让单个多余 token(257 vs 256)带来 +32% prefill 时间;(3) 满足应用的 P99 TBT SLO。论文用一次性 profiling + 取 SLO 内最大可打包 token 数来定 τ,但把它调到"贴着物理边界又不越界"依赖对具体模型/硬件的细致标定,不是照搬公式就能得到。</p>
+
+<p><strong>关键实现细节(易漏)</strong>:</p>
+<ol>
+<li><strong>调度顺序不可换</strong>:必须先装满所有 decode,再放至多一个 ongoing prefill chunk,最后才接纳新请求;顺序保证 decode 从不被 prefill 挤占(Algorithm 3 lines 6-20)。</li>
+<li><strong>KV-cache 重读代价随 N 二次增长</strong>:$N$ 块切分总额外 HBM 读为 $N(N-1)/2$;但因 attention 只占总时间小头,过度切块的主要惩罚其实来自 linear 层利用率下降与更频繁的 allreduce 固定开销(Fig 11,§5.2)。</li>
+</ul>
+
+<h2 id="appendix-模型架构图">Appendix: 模型架构图 <a class="heading-anchor" href="#appendix-模型架构图" aria-label="Link to appendix-模型架构图">#</a></h2>
+
+<p>N/A — 本文为在线 serving 调度系统(Sarathi-Serve),而非模型发布(model release)。所评测的 Mistral-7B / Yi-34B / LLaMA2-70B / Falcon-180B 均为已有开源模型(均采用 decoder-only transformer,GQA/GQA-SW attention,见 Table 1),本文未提出新的模型结构,故不附代码驱动的模型架构图。</p>
+
+<p>评测模型的关键配置(§5,Table 1):</p>
+
+<table>
+<tr><th>Model</th><th>Attention</th><th>GPU 配置</th><th>总显存(每卡)</th></tr>
+<tr><td>Mistral-7B</td><td>GQA-SW</td><td>1 A100</td><td>80GB (80GB)</td></tr>
+<tr><td>Yi-34B</td><td>GQA</td><td>2 A100 (TP2)</td><td>160GB (80GB)</td></tr>
+<tr><td>LLaMA2-70B</td><td>GQA</td><td>8 A40 (TP4-PP2)</td><td>384GB (48GB)</td></tr>
+<tr><td>Falcon-180B</td><td>GQA</td><td>4 A100 × 2 节点 (TP4-PP2)</td><td>640GB (80GB)</td></tr>
+</table>
 
 </div>
 </div>
