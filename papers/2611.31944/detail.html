@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>DraftKV: Protecting Persistent Worlds through Hierarchical Streaming Retrieval — Feiyue KB</title>
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<style>:root {
+  --bg: #faf8f3; --sf: #fff; --tx: #1a1a2e; --mt: #6b7280;
+  --bd: #e5e7eb; --accent: #2563eb; --nav: #1b2a4a;
+  --card-bg: #fff; --card-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  --tag-bg: #eef2ff; --tag-tx: #3b4cca;
+  --badge-algo: #059669; --badge-kernel: #d97706; --badge-fw: #2563eb;
+  --badge-model: #7c3aed; --badge-agent: #dc2626; --badge-cluster: #0891b2;
+  --badge-hw: #4b5563; --badge-code: #64748b;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'IBM Plex Sans', 'Noto Sans SC', system-ui, sans-serif;
+  background: var(--bg); color: var(--tx); line-height: 1.8;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Nav */
+body > nav {
+  background: var(--nav); color: #fff; padding: 0 24px;
+  height: 52px; display: flex; align-items: center; gap: 28px;
+  position: sticky; top: 0; z-index: 100;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.15);
+}
+body > nav .logo { font-weight: 700; font-size: 1.05rem; }
+body > nav .logo a { color: #fff; }
+body > nav a { color: #cbd5e1; font-size: 0.88rem; font-weight: 500; }
+body > nav a:hover { color: #fff; text-decoration: none; }
+body > nav a.active { color: #fff; border-bottom: 2px solid var(--accent); }
+
+/* Layout */
+.w { max-width: 960px; margin: 0 auto; padding: 24px 24px 64px; }
+h1 { font-size: 1.6rem; margin-bottom: 12px; }
+h2 { font-size: 1.25rem; margin: 24px 0 8px; border-bottom: 1px solid var(--bd); padding-bottom: 4px; }
+h3 { font-size: 1.05rem; margin: 16px 0 6px; }
+
+/* Stats bar */
+.stats { display: flex; gap: 16px; margin-bottom: 16px; color: var(--mt); font-size: 0.9rem; }
+.stats strong { color: var(--tx); }
+
+/* Search */
+.search-box {
+  width: 100%; padding: 10px 16px; border: 1px solid var(--bd);
+  border-radius: 8px; font-size: 0.95rem; margin-bottom: 20px;
+  background: var(--sf);
+}
+.search-box:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+
+/* Category filter */
+.cat-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.cat-btn {
+  padding: 4px 12px; border-radius: 16px; font-size: 0.82rem; cursor: pointer;
+  border: 1px solid var(--bd); background: var(--sf); color: var(--mt);
+  transition: all 0.15s;
+}
+.cat-btn:hover, .cat-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* Category badge */
+.badge {
+  display: inline-block; padding: 2px 10px; border-radius: 10px;
+  font-size: 0.75rem; font-weight: 600; color: #fff; margin-right: 6px;
+}
+.badge-algorithm { background: var(--badge-algo); }
+.badge-kernel { background: var(--badge-kernel); }
+.badge-framework { background: var(--badge-fw); }
+.badge-model { background: var(--badge-model); }
+.badge-agent { background: var(--badge-agent); }
+.badge-cluster { background: var(--badge-cluster); }
+.badge-hardware { background: var(--badge-hw); }
+.badge-code { background: var(--badge-code); }
+
+/* Heading anchor links */
+.heading-anchor {
+  opacity: 0; font-size: 0.8em; margin-left: 6px;
+  color: var(--mt); text-decoration: none; font-weight: 400;
+  transition: opacity 0.15s;
+}
+h1:hover .heading-anchor, h2:hover .heading-anchor,
+h3:hover .heading-anchor, h4:hover .heading-anchor,
+h5:hover .heading-anchor, h6:hover .heading-anchor { opacity: 0.6; }
+.heading-anchor:hover { opacity: 1 !important; color: var(--accent); }
+h1, h2, h3, h4, h5, h6 { scroll-margin-top: 60px; }
+
+/* Card — compact, category color as background tint */
+.card {
+  background: var(--card-bg); border-radius: 8px; padding: 10px 14px;
+  margin-bottom: 6px; box-shadow: var(--card-shadow); transition: box-shadow 0.15s;
+  border-left: 4px solid var(--accent);
+}
+.card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+
+/* Category-colored cards: tinted background, no text badge needed */
+.card-algorithm { border-left-color: var(--badge-algo); background: #f0fdf4; }
+.card-kernel    { border-left-color: var(--badge-kernel); background: #fffbeb; }
+.card-framework { border-left-color: var(--badge-fw); background: #eff6ff; }
+.card-model     { border-left-color: var(--badge-model); background: #f5f3ff; }
+.card-agent     { border-left-color: var(--badge-agent); background: #fef2f2; }
+.card-cluster   { border-left-color: var(--badge-cluster); background: #ecfeff; }
+.card-hardware  { border-left-color: var(--badge-hw); background: #f9fafb; }
+.card-code      { border-left-color: var(--badge-code); background: #f8fafc; }
+
+.card-head { display: flex; align-items: baseline; gap: 8px; }
+.card-title { font-size: 0.95rem; font-weight: 600; flex: 1; min-width: 0; }
+.card-title a { color: var(--tx); }
+.card-date { font-size: 0.78rem; color: var(--mt); white-space: nowrap; flex-shrink: 0; }
+
+.card-summary {
+  font-size: 0.85rem; color: #555; line-height: 1.5; margin: 3px 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.card-foot { font-size: 0.78rem; color: var(--mt); }
+.card-foot a { color: var(--accent); }
+
+/* Category section */
+.cat-section { margin-bottom: 32px; }
+.cat-section-title {
+  font-size: 1.1rem; font-weight: 700; margin-bottom: 12px;
+  display: flex; align-items: center; gap: 8px;
+}
+.cat-count { font-size: 0.85rem; color: var(--mt); font-weight: 400; }
+
+/* Detail page */
+.detail-content { line-height: 1.9; }
+.detail-content h2 { margin-top: 32px; }
+.detail-content table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.9rem; }
+.detail-content th, .detail-content td { border: 1px solid var(--bd); padding: 6px 10px; text-align: left; }
+.detail-content th { background: #f3f4f6; font-weight: 600; }
+.detail-content blockquote {
+  border-left: 3px solid var(--accent); padding: 8px 16px; margin: 12px 0;
+  background: #f8fafc; color: #374151; font-size: 0.92rem;
+}
+.detail-content code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-size: 0.88em; }
+.detail-content pre { background: #1e293b; color: #e2e8f0; padding: 16px; border-radius: 8px; overflow-x: auto; margin: 12px 0; }
+.detail-content pre code { background: transparent; padding: 0; color: inherit; }
+.detail-content img { max-width: 100%; border-radius: 6px; margin: 8px 0; }
+
+/* Link area */
+.link-area { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--bd); }
+.link-area a { margin-right: 16px; font-size: 0.9rem; }
+
+/* Footer */
+.footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--bd); color: var(--mt); font-size: 0.82rem; }
+
+/* Grid for domain cards */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+
+/* Autocomplete dropdown */
+.autocomplete-dropdown {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 50;
+  background: var(--sf); border: 1px solid var(--bd); border-radius: 0 0 8px 8px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1); max-height: 320px; overflow-y: auto;
+}
+.ac-item {
+  padding: 8px 16px; cursor: pointer; font-size: 0.9rem;
+  border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; gap: 8px;
+}
+.ac-item:hover { background: #f1f5f9; }
+.ac-item:last-child { border-bottom: none; }
+
+/* Histogram */
+.histogram-wrap { margin-bottom: 20px; background: var(--sf); border-radius: 10px; padding: 16px; box-shadow: var(--card-shadow); }
+.hist-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+.hist-tab {
+  padding: 4px 14px; border-radius: 16px; font-size: 0.82rem; cursor: pointer;
+  border: 1px solid var(--bd); background: var(--sf); color: var(--mt); transition: all 0.15s;
+}
+.hist-tab:hover, .hist-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.hist-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.hist-label { width: 90px; font-size: 0.82rem; text-align: right; color: var(--mt); flex-shrink: 0; }
+.hist-bar-wrap { flex: 1; height: 18px; background: #f1f5f9; border-radius: 4px; overflow: hidden; }
+.hist-bar { height: 100%; border-radius: 4px; transition: width 0.3s; min-width: 2px; }
+.hist-count { width: 30px; font-size: 0.82rem; color: var(--mt); text-align: right; }
+</style>
+</head>
+<body>
+<nav>
+  <span class="logo"><a href="/">Feiyue Zhai</a></span>
+  <a href="/" class="active">Papers</a>
+  <a href="/overview/">Overview</a>
+  <a href="/topics/">Topics</a>
+  <a href="/knowledge/">Knowledge</a>
+  <a href="/knowledge-graph.html">Graph</a>
+  <a href="/tools/">Tools</a>
+  <a href="https://github.com/ZhaiFeiyue" target="_blank">GitHub</a>
+</nav>
+
+<div class="w">
+<h1 id="page-title">DraftKV: Protecting Persistent Worlds through Hierarchical Streaming Retrieval</h1>
+<div class="card-meta"><span class="badge badge-algorithm">algorithm</span> 2611.31944</div>
+<div class="card-tags" style="margin-bottom:16px"><span class="tag">kv-cache-retrieval</span><span class="tag">video-world-model</span><span class="tag">streaming-attention</span><span class="tag">cpu-offload</span><span class="tag">geometric-grounding</span></div>
+<div class="link-area" style="border-top:none;margin-top:0">
+<a href="/papers/2611.31944.html">← Synthesis</a>
+<a href="/overview/algorithm.html">← algorithm Survey</a>
+<a href="https://arxiv.org/abs/2611.31944" target="_blank">Source ↗</a>
+</div>
+<div class="detail-content">
+
+<h1 id="draftkv-—-hierarchical-streaming-retrieval-for-persistent-video-worlds">DraftKV — Hierarchical Streaming Retrieval for Persistent Video Worlds <a class="heading-anchor" href="#draftkv-—-hierarchical-streaming-retrieval-for-persistent-video-worlds" aria-label="Link to draftkv-—-hierarchical-streaming-retrieval-for-persistent-video-worlds">#</a></h1>
+
+<h2 id="1-tl-dr">1. TL;DR <a class="heading-anchor" href="#1-tl-dr" aria-label="Link to 1-tl-dr">#</a></h2>
+
+<p>训练-free 的历史 KV 检索框架：先用相机几何 (frustum overlap) 粗定位空间相关历史帧，再用双池化 draft 分数在块级细化，并把检索到的 KV 以 tile 流式从 CPU 搬运、与 attention 计算重叠。在 SolarWM-33B 上相对 CPU-offload 基线 3.27× 端到端加速、峰值显存降 42.2%，单张 H100 即可跑。</p>
+
+<h2 id="2-q1-q2-q3">2. Q1 / Q2 / Q3 <a class="heading-anchor" href="#2-q1-q2-q3" aria-label="Link to 2-q1-q2-q3">#</a></h2>
+
+<h3 id="q1-—-痛点-为什么现有做法不行">Q1 — 痛点 (为什么现有做法不行) <a class="heading-anchor" href="#q1-—-痛点-为什么现有做法不行" aria-label="Link to q1-—-痛点-为什么现有做法不行">#</a></h3>
+
+<p>交互式视频世界模型要在"重访旧地点"时保持空间一致性，靠的是保留历史 KV cache。但随着交互历史线性增长：(a) 保留全部历史 KV 的存储/算力代价爆炸；(b) 把历史放 CPU 再按需取回时，attention 必须等整段检索到的 KV 全部 H2D 搬完才能启动，暴露完整传输延迟，且需要一块随检索上下文增长的 reuse 工作区。核心矛盾是<strong>既要选对历史 KV（哪段过去观测与当前 query 空间+视觉相关），又不能让访问阻塞生成</strong>。</p>
+
+<p><img src="/assets/2611.31944/fig1.png" alt="Figure 1: SolarWM-33B 上长时域 KV 检索方法对比"></p>
+
+<p><em>Paper Figure 1：气泡横轴 GPU 显存、纵轴 Overall Score、气泡半径=端到端延迟；虚线为单 H100 的 80 GiB 容量线。</em> 只有 DraftKV（红）落在 80 GiB 线左侧，而 WorldKV / WorldTrace-LM 等 CPU-fetch 方法都越线（124+ GiB），GPU-resident 方法（Deep/Future Forcing）更是推到 180+ GiB——这张图把"质量-显存-延迟"三难直接摆出来，说明单纯换检索策略不够，必须同时压显存并隐藏传输。</p>
+
+<h3 id="q2-—-方法-一句话-核心壁垒">Q2 — 方法 (一句话 + 核心壁垒) <a class="heading-anchor" href="#q2-—-方法-一句话-核心壁垒" aria-label="Link to q2-—-方法-一句话-核心壁垒">#</a></h3>
+
+<p>两阶段<strong>层级 draft 检索</strong>（几何 grounding → 块级 draft refinement，均 training-free）定位相关 KV，再由 <strong>SCG-Attention</strong> 以 tile 为粒度把 CPU→GPU 传输与 FlashAttention online-softmax 归约重叠，使活跃 GPU 缓冲相对历史长度 O(1)。</p>
+
+<blockquote>
+<strong>核心技术壁垒</strong>：Lemma 3.2 证明双池化 draft 分数的 <strong>mean branch 与全分辨率 block relevance 的 mean branch 逐 head、逐 region 代数恒等</strong>（不是近似），把全部近似误差锁进仅占权重 β=0.04 的 max branch。这把"低分辨率代理能逼近细粒度 attention 相关性"从经验观察升级为可证明的恒等式——复现难点不在工程而在这条"池化与内积在 mean 分支上可交换"的洞察，它让 refinement 可以只存压缩描述子 (Draft K Bank) 而非全历史，整个显存预算才成立。
+</blockquote>
+
+<h3 id="q3-—-结果">Q3 — 结果 <a class="heading-anchor" href="#q3-—-结果" aria-label="Link to q3-—-结果">#</a></h3>
+
+<ul>
+<li>生成质量：VBench-Long 上 DraftKV 综合分 82.08 ≈ native 82.07（逐维几乎持平）；ORBIA 上 persistence/3D consistency 全面提升（LingBot-14B persistence 57.72→65.60）。</li>
+<li>效率：SolarWM-33B 相对 WorldKV <strong>3.27× 加速</strong>，GPU 显存 124.60→72.05 GiB（−42.2%）；SCG-Attention 子系统 1.50–1.72× Fetch+Attn 加速，reuse buffer 从 159–900 MiB 降到 32–48 MiB。</li>
+<li>能力：SolarWM-33B 在单张 H100 80 GB 上完成 357 帧生成（NVML 峰值 ~74 GiB）。</li>
+</ul>
+
+<h2 id="3-架构-方法图">3. 架构 / 方法图 <a class="heading-anchor" href="#3-架构-方法图" aria-label="Link to 3-架构-方法图">#</a></h2>
+
+<p><img src="/assets/2611.31944/fig3.png" alt="Figure 3: DraftKV 总览"></p>
+
+<p><em>Paper Figure 3：(a) 层级 draft 检索，(b) H2D 取回，(c) Streaming CG-Attention。</em> 三块对应三个贡献：(a) 当前输入 Q 与历史 Draft K 经 AvgPool/MaxPool 得到 Avg/Max draft，相加成 Draft Relevance，在相机 correspondence 先 grounding 出候选帧后，再 Top-K 选块；(b) 压缩的 Draft K Bank 常驻 GPU HBM 供检索，全分辨率历史 KV 留在 CPU DRAM，按 selected block IDs 按需 H2D；(c) 时间轴显示 KV 分 tile（$U_0,U_1,\dots$）搬运，Prep 与 Attn 流水重叠，只经一个有界 KV Reuse Buffer。读者应注意：GPU 上长期只有"小描述子 + 2 个 tile 槽"，真正的大历史永远在 CPU。</p>
+
+<p><img src="/assets/2611.31944/fig2.png" alt="Figure 2: 层级 draft 检索示意"></p>
+
+<p><em>Paper Figure 2：attention-logit 图标出三次历史重访 (1)(2)(3)。</em> 左侧 streaming 相机在 Right/Left 视角间摆动，中间的 Q×K logit 热力图显示重访帧与当前 query 的高相关对角带；右侧把一个 grounded frame（黑框）进一步细化为若干 refined block（红框），下方 $b_1\dots b_8$ 的 Draft Block Relevance 条形说明同一帧内不同空间块相关度差异极大——这正是块级而非帧级检索的动机。</p>
+
+<p><strong>数据通路（Mermaid 补充结构）</strong>：</p>
+
+<div class="mermaid">
+flowchart LR
+  Q[当前 pooled Q] --> DG[Draft Grounding<br/>SBFO frustum overlap]
+  H[历史帧 H_t] --> DG
+  DG -->|Top-M chunks C_t| DR[Draft Refinement<br/>双池化 draft score]
+  DBK[(Draft K Bank<br/>GPU-resident)] --> DR
+  DR -->|Top-K blocks R_t| SEL[selected block IDs]
+  SEL --> H2D[tile-wise H2D]
+  CPU[(CPU 全分辨率 KV)] --> H2D
+  H2D --> SCG[SCG-Attention<br/>transfer/prepare/attend 三流]
+  SCG --> O[attention 输出]
+</div>
+
+<h2 id="4-作者证明">4. 作者证明 <a class="heading-anchor" href="#4-作者证明" aria-label="Link to 4-作者证明">#</a></h2>
+
+<p>本文有形式化分析（§3.2 + Appendix A）。符号表与方程物理意义如下。</p>
+
+<table>
+<tr><th>符号</th><th>含义</th></tr>
+<tr><td>$\mathcal{H}_t$</td><td>step $t$ 可检索的历史帧集合</td></tr>
+<tr><td>$\text{SBFO}(\mathcal{F}_t,\mathcal{F}_i)$</td><td>双边 frustum-overlap 采样分数（共视性代理）</td></tr>
+<tr><td>$C_t=\text{TopM}_{i}\,g_t(i)$</td><td>grounding 选出的 Top-M chunk（保留其中所有帧）</td></tr>
+<tr><td>$\tilde{K}_b=(\bar{k}_b,k_b^{\max})$</td><td>block $b$ 的双池化紧凑 key 描述子（均值池化 + 通道最大值）</td></tr>
+<tr><td>$I_b$</td><td>全分辨率 block relevance（mean/max 加权）</td></tr>
+<tr><td>$\hat{I}_b$</td><td>draft block relevance（用池化描述子算）</td></tr>
+<tr><td>$\beta=0.04$</td><td>max branch 权重；mean branch 权重 $1-\beta=0.96$</td></tr>
+<tr><td>$\rho=</td><td>S\cap\hat{S}</td><td>/K$</td><td>draft 选择与全分辨率选择的 Top-K 重叠率</td></tr>
+</table>
+
+<p><strong>方程物理意义</strong>：</p>
+
+<ul>
+<li>块相关度 $I_b = \frac{1}{H N_q}\sum_{h,r}\big[(1-\beta)P^{(h)}_{r,b,\text{mean}} + \beta P^{(h)}_{r,b,\text{max}}\big]$ ——把每个 head、每个 query region 对块 $b$ 的注意力分解成"平均注意力"与"峰值注意力"两支，mean 支刻画整体关联、max 支刻画是否存在单点强对齐。</li>
+<li>Draft 的 mean 支 $\hat{\mu}^{(h)}_{r,b} = \langle\bar q_r,\bar k_b\rangle/\sqrt{d}$ 用 token 平均算内积；max 支 $\hat X^{(h)}_{r,b}=\langle q_r^{\max},k_b^{\max}\rangle/\sqrt d$ 用通道最大值算。</li>
+<li>Tile 重组 $O=\sum_{j=1}^{M} e^{\lambda_j-\lambda}O_j,\ \lambda=\log\sum_j e^{\lambda_j}$ ——online-softmax 的 log-sum-exp 归约，保证分 tile 累加与整窗 attention <strong>精确</strong>相等（物理意义：可把全窗拆成任意顺序到达的子块而结果不变，所以传输/计算可乱序重叠）。</li>
+<li>Reuse buffer 容量 $|\mathcal{B}|=2\cdot R\cdot C\cdot G\cdot d\cdot b$ ——因子 2 数 K 与 V，$R$ 个槽各持 $C$ token，与历史总长无关，故 $O(1)$。</li>
+</ul>
+
+<p><strong>核心命题</strong>：</p>
+
+<ul>
+<li><strong>Lemma 3.2 (Dual-Pooling Relation)</strong>：$\hat\mu^{(h)}_{r,b}=\mu^{(h)}_{r,b}$ 逐 head 逐 region 恒等，故 $|\hat I_b - I_b|\le\beta$。</li>
+<li><strong>Proposition 3.3 (Utility Transfer)</strong>：$\frac1K\sum_{b\in\hat S}u_b \ge \frac1K\sum_{b\in S}u_b - (1-\rho)(u_{\max}-u_{\min})$，即 draft 选择损失的效用被 $(1-\rho)$ 线性界住。实测 Recall@K=95.62% ⇒ 效用损失 ≤4.38% 区间。</li>
+<li><strong>Proposition 3.4 (Co-visibility Necessity)</strong>：静态场景下，若某场景点同被历史块 $b$ 与当前 query region $r$ 观测，则它落在 $\mathcal{F}_s\cap\mathcal{F}_t$；保留"所有 frustum 与 $\mathcal{F}_t$ 相交的帧"不丢任何共视块——为 grounding 先于 refinement 提供必要性。</li>
+<li><strong>Remark 3.5 (Spatial Granularity)</strong>：帧级相关度可加 $I_f=\sum_{b\in f}I_b$，固定预算 $K$ 下块级 Top-K 保留的相关度 ≥ 整帧选择，故块级更优。</li>
+</ul>
+
+<p><strong>6 项最小检查</strong>：</p>
+
+<ol>
+<li><strong>假设是否显式</strong>：是——Prop 3.4 显式要求"静态场景 + 帧实现指令相机位姿"；Lemma 3.2 隐含池化在欧氏内积空间线性。✔</li>
+<li><strong>近似误差是否有界</strong>：是——Lemma 3.2 给 $|\hat I_b-I_b|\le\beta=0.04$，误差上界常数且小。✔</li>
+<li><strong>界是否紧/可测</strong>：Prop 3.3 的界依赖可测量 $\rho$（Recall@K），95.62% 时界=4.38%，与实证吻合，属可验证紧界。✔</li>
+<li><strong>量纲/归一化一致</strong>：两分数均在 $B_t=B(C_t\cup P_t)$ 上归一、竞争检索限 $B_t^{\text{ret}}=B(C_t)$，域定义一致。✔</li>
+<li><strong>退化情形</strong>：$\beta\to1$ 时误差界退化到 1（无保证），说明分析只在 max 权重小时有效；$\rho\to0$ 时 Prop 3.3 退化为平凡下界，符合直觉。✔</li>
+<li><strong>精确性声明可核验</strong>：Eq.(6) 声称 tile 重组"精确"恢复全窗 attention，Appendix B 给出独立验证——匹配分区 bitwise 相等、BF16 最大输出误差 $2.84\times10^{-3}$。✔</li>
+</ul>
+
+<p><strong>证明骨架（Lemma 3.2）</strong>：$\bar q_r=\frac1{|r|}\sum_{i\in r}q_i$、$\bar k_b=\frac1{|b|}\sum_{j\in b}k_j$ ⇒ $\langle\bar q_r,\bar k_b\rangle=\frac1{|r||b|}\sum_{i,j}\langle q_i,k_j\rangle$，恰为 region×block 全对内积的平均，即 mean 分支定义；内积对两端求平均与"先平均再内积"交换，故恒等。max 分支因通道取最大不可交换，只能被 $\beta$ 界住。</p>
+
+<h2 id="5-实验与数据">5. 实验与数据 <a class="heading-anchor" href="#5-实验与数据" aria-label="Link to 5-实验与数据">#</a></h2>
+
+<p><img src="/assets/2611.31944/fig4.png" alt="Figure 4: 为何要层级检索"></p>
+
+<p><em>Paper Figure 4：(a) grounding 定位空间相关视图；(b) grounding 在部分重叠下局部仍偏粗（红框 irrelevant 混入）；(c) refinement 在 grounded 帧内选高分块；(d) 仅 draft 时的空间歧义（BFO=0、ΔR=69.46° 的错误历史却得到高 draft relevance）。</em> 这组图是方法必要性的实证支撑：(b) 说明只做几何不够，(d) 说明只做 draft 会被"视觉相似但空间错位"的历史骗到——两者互补才同时拿到空间 provenance 与细粒度。</p>
+
+<p><img src="/assets/2611.31944/fig7.png" alt="Figure 7: SCG-Attention 跨模型尺度的扩展性"></p>
+
+<p><em>Paper Figure 7 (c)(d)：Fetch+Attn 延迟与 GPU KV reuse-buffer 显存随模型尺度变化。</em> (c) 灰=串行、蓝=流式，SolarWM-33B 从 35.66ms→20.80ms（1.72×）；(d) 关键对比——reuse buffer 灰柱随检索上下文涨到 900 MiB，而流式蓝柱恒定在 32–48 MiB。这把 §3.3 的 $O(1)$ 缓冲声明变成可见证据：历史越长，串行代价越大，流式几乎平。</p>
+
+<p><strong>主结果表（VBench-Long, LongLive-1.3B）</strong>：</p>
+
+<table>
+<tr><th>Method</th><th>Dyn.</th><th>Quality</th><th>E2E (s)</th><th>FPS</th><th>Mem (GiB)</th></tr>
+<tr><td>Baseline (native)</td><td>38.79</td><td>82.07</td><td>331.88</td><td>2.88</td><td>24.64</td></tr>
+<tr><td>DraftKV</td><td>42.42</td><td>82.08</td><td>242.87</td><td>3.94</td><td>24.64</td></tr>
+</table>
+
+<p>质量持平而端到端从 331.88s→242.87s。注意 DraftKV 在 Aesthetics (58.57 vs 59.65)、Flicker (97.71 vs 97.97) 略逊于 native，属质量-效率权衡的可接受代价。</p>
+
+<p><strong>效率与检索保真</strong>：</p>
+
+<table>
+<tr><th>指标</th><th>数值</th><th>来源</th></tr>
+<tr><td>SolarWM-33B 端到端加速 vs WorldKV</td><td>3.27×</td><td>§4.2</td></tr>
+<tr><td>峰值显存</td><td>124.60 → 72.05 GiB</td><td>§4.2</td></tr>
+<tr><td>Draft Grounding Recall@4 (480 traj)</td><td>95.42%</td><td>§4.3</td></tr>
+<tr><td>Draft Block Relevance Spearman / Recall@K</td><td>0.990 / 95.62%</td><td>§4.3</td></tr>
+<tr><td>块级 vs 帧级 Recall@K（同预算）</td><td>98.01% vs 88.87%</td><td>§4.3 / Tab.15</td></tr>
+</table>
+
+<p><strong>一个诚实的缺口</strong>：端到端完整生成加速（Table 26：1.088×–1.151×）明显小于 Fetch+Attn 加速（1.50×–2.17×），说明小检索预算下模型本体计算主导延迟，流式注意力并不总在关键路径上——论文未夸大这点。</p>
+
+<h2 id="6-论证链">6. 论证链 <a class="heading-anchor" href="#6-论证链" aria-label="Link to 6-论证链">#</a></h2>
+
+<table>
+<tr><th>#</th><th>步骤（paper-internal）</th><th>依据</th></tr>
+<tr><td>1</td><td>保留全历史 KV 存储/算力随交互线性爆炸，必须选择性检索</td><td>§1 Para 1–2</td></tr>
+<tr><td>2</td><td>仅用几何 grounding 粒度太粗（含无关历史，Fig 4b）；仅用 draft relevance 有空间歧义（Fig 4d 的 BFO=0 却高分）</td><td>§3.1 + Fig 4</td></tr>
+<tr><td>3</td><td>故先 grounding 后 refinement：grounding 由 Prop 3.4 保证不丢共视块，refinement 由 Lemma 3.2 保证 mean 支无损、误差仅 β=0.04</td><td>§3.2 Lemma 3.2 / Prop 3.4</td></tr>
+<tr><td>4</td><td>块级 Top-K（Remark 3.5）在同预算下保留相关度 ≥ 帧级，实测 98.01% vs 88.87%</td><td>§3.2 / §4.3 Tab.15</td></tr>
+<tr><td>5</td><td>选中 KV 分 tile 流式：Eq.(6) online-softmax 保证分块累加=全窗精确，故可乱序重叠传输与计算</td><td>§3.3</td></tr>
+<tr><td>6</td><td>reuse buffer $</td><td>\mathcal{B}</td><td>=2RCGdb$ 与历史长无关 ⇒ 活跃显存 O(1)，全历史留 CPU，整体 3.27× 加速且单 H100 可容</td><td>§3.3 / §4.2</td></tr>
+</table>
+
+<h2 id="7-实现-cross-reference">7. 实现 cross-reference <a class="heading-anchor" href="#7-实现-cross-reference" aria-label="Link to 7-实现-cross-reference">#</a></h2>
+
+<p>[实现未公开]——论文未给出代码仓库链接；以下为可据以复现的关键实现细节（出处为论文正文/附录）。</p>
+
+<ul>
+<li><strong>三流异步流水线（Algorithm 1 / Appendix B）</strong>：transfer / prepare / attend 分属三条独立 CUDA stream，经 device memory 中的 per-tile completion flag 同步，无 host round-trip；prepare 阶段把历史 KV 与 sink/current token 拼接并施加 temporal K-RoPE。tile 间 merge 用 Triton kernel 实现 online-softmax 归约。</li>
+<li><strong>有界 reuse buffer</strong>：$R=2$ 双槽——一个被 attention 读时另一个在填，槽只有在前一 tile 被读完后才回填，保证 H2D 最多领先 attention $R$ 个 tile。</li>
+<li><strong>核心技术壁垒落地</strong>：Draft K Bank 只存双池化描述子 $(\bar k_b,k_b^{\max})$，占全 BF16 K+V 的 0.89–1.06%（SolarWM-33B 1.322 GiB），常驻 GPU；正因 Lemma 3.2 的 mean-branch 恒等，这个压缩 bank 足以无损复现 mean 支相关度排序，这是显存预算成立的前提。</li>
+<li><strong>易漏实现细节 (1)</strong>：β=0.04 并非调出来的超参，而是关于 attention 分数分布的经验观察——复现时若按通常直觉给 max 支更大权重，Lemma 3.2 的误差界会失效。</li>
+<li><strong>易漏实现细节 (2)</strong>：correctness 验证需对齐分区边界——Appendix B 报告匹配分区 bitwise 相等、BF16 最大输出误差 $2.84\times10^{-3}$；若 tile 切分与参考实现不一致，online-softmax 的 $\lambda$ 归一会引入可见偏差。</li>
+</ul>
+
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  renderMathInElement(document.body, {
+    delimiters: [
+      {left: "$$", right: "$$", display: true},
+      {left: "$", right: "$", display: false}
+    ]
+  });
+});
+</script>
+<script>/* Client-side search with autocomplete + category/year filter + histogram */
+
+document.addEventListener('DOMContentLoaded', function() {
+  var searchBox = document.querySelector('.search-box');
+  var catBtns = document.querySelectorAll('.cat-btn');
+  var cards = document.querySelectorAll('.card:not(.survey-card)');
+  // no more cat-section divs; all cards are in a flat list sorted by date
+  var activeCategory = 'all';
+  var activeYear = 'all';
+
+  // === Card filtering ===
+  function filterCards() {
+    var query = (searchBox ? searchBox.value : '').toLowerCase();
+    cards.forEach(function(card) {
+      var text = card.textContent.toLowerCase();
+      var cat = card.dataset.category || '';
+      var date = card.dataset.date || '';
+      var year = date.substring(0, 4);
+      var matchesSearch = !query || text.includes(query);
+      var matchesCat = activeCategory === 'all' || cat === activeCategory;
+      var matchesYear = activeYear === 'all' || year === activeYear;
+      card.style.display = (matchesSearch && matchesCat && matchesYear) ? '' : 'none';
+    });
+    // flat list, no section visibility toggling needed
+    updateHistogram();
+  }
+
+  if (searchBox) searchBox.addEventListener('input', function() {
+    filterCards();
+    showAutocomplete();
+  });
+
+  catBtns.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      catBtns.forEach(function(b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      activeCategory = btn.dataset.category || 'all';
+      activeYear = 'all';
+      filterCards();
+    });
+  });
+
+  // === Autocomplete dropdown ===
+  var dropdown = null;
+  function createDropdown() {
+    dropdown = document.createElement('div');
+    dropdown.className = 'autocomplete-dropdown';
+    dropdown.style.display = 'none';
+    if (searchBox) searchBox.parentNode.style.position = 'relative';
+    if (searchBox) searchBox.parentNode.appendChild(dropdown);
+  }
+  if (searchBox) createDropdown();
+
+  function showAutocomplete() {
+    if (!dropdown || !searchBox || !window.KB_ENTITIES) return;
+    var q = searchBox.value.toLowerCase().trim();
+    if (q.length < 1) { dropdown.style.display = 'none'; return; }
+
+    var matches = KB_ENTITIES.filter(function(e) {
+      return e.title.toLowerCase().includes(q) ||
+             e.id.toLowerCase().includes(q) ||
+             e.category.toLowerCase().includes(q) ||
+             (e.tags || []).some(function(t) { return t.toLowerCase().includes(q); });
+    }).slice(0, 8);
+
+    if (matches.length === 0) { dropdown.style.display = 'none'; return; }
+
+    dropdown.innerHTML = matches.map(function(e) {
+      var badge = '<span class="badge badge-' + e.category + '">' + e.category + '</span>';
+      return '<div class="ac-item" data-id="' + e.id + '">' +
+        badge + ' <strong>' + e.title.substring(0, 60) + '</strong>' +
+        ' <span style="color:#999;font-size:0.8em">' + (e.date || '') + '</span></div>';
+    }).join('');
+    dropdown.style.display = 'block';
+
+    dropdown.querySelectorAll('.ac-item').forEach(function(item) {
+      item.addEventListener('click', function() {
+        var eid = item.dataset.id;
+        window.location.href = '/papers/' + eid + '/detail.html';
+      });
+    });
+  }
+
+  document.addEventListener('click', function(e) {
+    if (dropdown && !dropdown.contains(e.target) && e.target !== searchBox) {
+      dropdown.style.display = 'none';
+    }
+  });
+  if (searchBox) searchBox.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') dropdown.style.display = 'none';
+  });
+
+  // === Histogram ===
+  var histChart = document.getElementById('histChart');
+  var histTabs = document.querySelectorAll('.hist-tab');
+  var histMode = 'category';
+
+  if (histChart) {
+    var catData = JSON.parse(histChart.dataset.category || '{}');
+    var yearData = JSON.parse(histChart.dataset.year || '{}');
+
+    histTabs.forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        histTabs.forEach(function(t) { t.classList.remove('active'); });
+        tab.classList.add('active');
+        histMode = tab.dataset.mode;
+        updateHistogram();
+      });
+    });
+
+    updateHistogram();
+  }
+
+  function updateHistogram() {
+    if (!histChart) return;
+
+    // Recount from visible cards
+    var visibleCards = document.querySelectorAll('.card:not(.survey-card):not([style*="display: none"])');
+    var counts = {};
+
+    if (histMode === 'category') {
+      visibleCards.forEach(function(c) {
+        var cat = c.dataset.category || '?';
+        counts[cat] = (counts[cat] || 0) + 1;
+      });
+    } else {
+      visibleCards.forEach(function(c) {
+        var d = c.dataset.date || '';
+        var y = d.substring(0, 4) || '?';
+        counts[y] = (counts[y] || 0) + 1;
+      });
+    }
+
+    var entries = Object.entries(counts).sort(function(a, b) { return b[1] - a[1]; });
+    var max = entries.length > 0 ? entries[0][1] : 1;
+
+    var colors = {
+      algorithm:'#059669', kernel:'#d97706', framework:'#2563eb',
+      model:'#7c3aed', agent:'#dc2626', cluster:'#0891b2',
+      hardware:'#4b5563', code:'#64748b'
+    };
+
+    histChart.innerHTML = entries.map(function(e) {
+      var label = e[0];
+      var count = e[1];
+      var pct = Math.round(count / max * 100);
+      var color = colors[label] || 'var(--accent)';
+      return '<div class="hist-row" data-label="' + label + '">' +
+        '<span class="hist-label">' + label + '</span>' +
+        '<div class="hist-bar-wrap"><div class="hist-bar" style="width:' + pct + '%;background:' + color + '"></div></div>' +
+        '<span class="hist-count">' + count + '</span></div>';
+    }).join('');
+
+    // Click histogram bar to filter
+    histChart.querySelectorAll('.hist-row').forEach(function(row) {
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', function() {
+        var label = row.dataset.label;
+        if (histMode === 'category') {
+          activeCategory = (activeCategory === label) ? 'all' : label;
+          activeYear = 'all';
+          catBtns.forEach(function(b) {
+            b.classList.toggle('active', b.dataset.category === activeCategory || (activeCategory === 'all' && b.dataset.category === 'all'));
+          });
+        } else {
+          activeYear = (activeYear === label) ? 'all' : label;
+        }
+        filterCards();
+      });
+    });
+  }
+});
+</script>
+</body>
+</html>

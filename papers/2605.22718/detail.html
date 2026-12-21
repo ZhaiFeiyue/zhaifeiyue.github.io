@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>WorldKV: Efficient World Memory with World Retrieval and Compression — Feiyue KB</title>
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=Noto+Sans+SC:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<style>:root {
+  --bg: #faf8f3; --sf: #fff; --tx: #1a1a2e; --mt: #6b7280;
+  --bd: #e5e7eb; --accent: #2563eb; --nav: #1b2a4a;
+  --card-bg: #fff; --card-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  --tag-bg: #eef2ff; --tag-tx: #3b4cca;
+  --badge-algo: #059669; --badge-kernel: #d97706; --badge-fw: #2563eb;
+  --badge-model: #7c3aed; --badge-agent: #dc2626; --badge-cluster: #0891b2;
+  --badge-hw: #4b5563; --badge-code: #64748b;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'IBM Plex Sans', 'Noto Sans SC', system-ui, sans-serif;
+  background: var(--bg); color: var(--tx); line-height: 1.8;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* Nav */
+body > nav {
+  background: var(--nav); color: #fff; padding: 0 24px;
+  height: 52px; display: flex; align-items: center; gap: 28px;
+  position: sticky; top: 0; z-index: 100;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.15);
+}
+body > nav .logo { font-weight: 700; font-size: 1.05rem; }
+body > nav .logo a { color: #fff; }
+body > nav a { color: #cbd5e1; font-size: 0.88rem; font-weight: 500; }
+body > nav a:hover { color: #fff; text-decoration: none; }
+body > nav a.active { color: #fff; border-bottom: 2px solid var(--accent); }
+
+/* Layout */
+.w { max-width: 960px; margin: 0 auto; padding: 24px 24px 64px; }
+h1 { font-size: 1.6rem; margin-bottom: 12px; }
+h2 { font-size: 1.25rem; margin: 24px 0 8px; border-bottom: 1px solid var(--bd); padding-bottom: 4px; }
+h3 { font-size: 1.05rem; margin: 16px 0 6px; }
+
+/* Stats bar */
+.stats { display: flex; gap: 16px; margin-bottom: 16px; color: var(--mt); font-size: 0.9rem; }
+.stats strong { color: var(--tx); }
+
+/* Search */
+.search-box {
+  width: 100%; padding: 10px 16px; border: 1px solid var(--bd);
+  border-radius: 8px; font-size: 0.95rem; margin-bottom: 20px;
+  background: var(--sf);
+}
+.search-box:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+
+/* Category filter */
+.cat-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.cat-btn {
+  padding: 4px 12px; border-radius: 16px; font-size: 0.82rem; cursor: pointer;
+  border: 1px solid var(--bd); background: var(--sf); color: var(--mt);
+  transition: all 0.15s;
+}
+.cat-btn:hover, .cat-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* Category badge */
+.badge {
+  display: inline-block; padding: 2px 10px; border-radius: 10px;
+  font-size: 0.75rem; font-weight: 600; color: #fff; margin-right: 6px;
+}
+.badge-algorithm { background: var(--badge-algo); }
+.badge-kernel { background: var(--badge-kernel); }
+.badge-framework { background: var(--badge-fw); }
+.badge-model { background: var(--badge-model); }
+.badge-agent { background: var(--badge-agent); }
+.badge-cluster { background: var(--badge-cluster); }
+.badge-hardware { background: var(--badge-hw); }
+.badge-code { background: var(--badge-code); }
+
+/* Heading anchor links */
+.heading-anchor {
+  opacity: 0; font-size: 0.8em; margin-left: 6px;
+  color: var(--mt); text-decoration: none; font-weight: 400;
+  transition: opacity 0.15s;
+}
+h1:hover .heading-anchor, h2:hover .heading-anchor,
+h3:hover .heading-anchor, h4:hover .heading-anchor,
+h5:hover .heading-anchor, h6:hover .heading-anchor { opacity: 0.6; }
+.heading-anchor:hover { opacity: 1 !important; color: var(--accent); }
+h1, h2, h3, h4, h5, h6 { scroll-margin-top: 60px; }
+
+/* Card — compact, category color as background tint */
+.card {
+  background: var(--card-bg); border-radius: 8px; padding: 10px 14px;
+  margin-bottom: 6px; box-shadow: var(--card-shadow); transition: box-shadow 0.15s;
+  border-left: 4px solid var(--accent);
+}
+.card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
+
+/* Category-colored cards: tinted background, no text badge needed */
+.card-algorithm { border-left-color: var(--badge-algo); background: #f0fdf4; }
+.card-kernel    { border-left-color: var(--badge-kernel); background: #fffbeb; }
+.card-framework { border-left-color: var(--badge-fw); background: #eff6ff; }
+.card-model     { border-left-color: var(--badge-model); background: #f5f3ff; }
+.card-agent     { border-left-color: var(--badge-agent); background: #fef2f2; }
+.card-cluster   { border-left-color: var(--badge-cluster); background: #ecfeff; }
+.card-hardware  { border-left-color: var(--badge-hw); background: #f9fafb; }
+.card-code      { border-left-color: var(--badge-code); background: #f8fafc; }
+
+.card-head { display: flex; align-items: baseline; gap: 8px; }
+.card-title { font-size: 0.95rem; font-weight: 600; flex: 1; min-width: 0; }
+.card-title a { color: var(--tx); }
+.card-date { font-size: 0.78rem; color: var(--mt); white-space: nowrap; flex-shrink: 0; }
+
+.card-summary {
+  font-size: 0.85rem; color: #555; line-height: 1.5; margin: 3px 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.card-foot { font-size: 0.78rem; color: var(--mt); }
+.card-foot a { color: var(--accent); }
+
+/* Category section */
+.cat-section { margin-bottom: 32px; }
+.cat-section-title {
+  font-size: 1.1rem; font-weight: 700; margin-bottom: 12px;
+  display: flex; align-items: center; gap: 8px;
+}
+.cat-count { font-size: 0.85rem; color: var(--mt); font-weight: 400; }
+
+/* Detail page */
+.detail-content { line-height: 1.9; }
+.detail-content h2 { margin-top: 32px; }
+.detail-content table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.9rem; }
+.detail-content th, .detail-content td { border: 1px solid var(--bd); padding: 6px 10px; text-align: left; }
+.detail-content th { background: #f3f4f6; font-weight: 600; }
+.detail-content blockquote {
+  border-left: 3px solid var(--accent); padding: 8px 16px; margin: 12px 0;
+  background: #f8fafc; color: #374151; font-size: 0.92rem;
+}
+.detail-content code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-size: 0.88em; }
+.detail-content pre { background: #1e293b; color: #e2e8f0; padding: 16px; border-radius: 8px; overflow-x: auto; margin: 12px 0; }
+.detail-content pre code { background: transparent; padding: 0; color: inherit; }
+.detail-content img { max-width: 100%; border-radius: 6px; margin: 8px 0; }
+
+/* Link area */
+.link-area { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--bd); }
+.link-area a { margin-right: 16px; font-size: 0.9rem; }
+
+/* Footer */
+.footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--bd); color: var(--mt); font-size: 0.82rem; }
+
+/* Grid for domain cards */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+
+/* Autocomplete dropdown */
+.autocomplete-dropdown {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 50;
+  background: var(--sf); border: 1px solid var(--bd); border-radius: 0 0 8px 8px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1); max-height: 320px; overflow-y: auto;
+}
+.ac-item {
+  padding: 8px 16px; cursor: pointer; font-size: 0.9rem;
+  border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; gap: 8px;
+}
+.ac-item:hover { background: #f1f5f9; }
+.ac-item:last-child { border-bottom: none; }
+
+/* Histogram */
+.histogram-wrap { margin-bottom: 20px; background: var(--sf); border-radius: 10px; padding: 16px; box-shadow: var(--card-shadow); }
+.hist-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+.hist-tab {
+  padding: 4px 14px; border-radius: 16px; font-size: 0.82rem; cursor: pointer;
+  border: 1px solid var(--bd); background: var(--sf); color: var(--mt); transition: all 0.15s;
+}
+.hist-tab:hover, .hist-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.hist-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.hist-label { width: 90px; font-size: 0.82rem; text-align: right; color: var(--mt); flex-shrink: 0; }
+.hist-bar-wrap { flex: 1; height: 18px; background: #f1f5f9; border-radius: 4px; overflow: hidden; }
+.hist-bar { height: 100%; border-radius: 4px; transition: width 0.3s; min-width: 2px; }
+.hist-count { width: 30px; font-size: 0.82rem; color: var(--mt); text-align: right; }
+</style>
+</head>
+<body>
+<nav>
+  <span class="logo"><a href="/">Feiyue Zhai</a></span>
+  <a href="/" class="active">Papers</a>
+  <a href="/overview/">Overview</a>
+  <a href="/topics/">Topics</a>
+  <a href="/knowledge/">Knowledge</a>
+  <a href="/knowledge-graph.html">Graph</a>
+  <a href="/tools/">Tools</a>
+  <a href="https://github.com/ZhaiFeiyue" target="_blank">GitHub</a>
+</nav>
+
+<div class="w">
+<h1 id="page-title">WorldKV: Efficient World Memory with World Retrieval and Compression</h1>
+<div class="card-meta"><span class="badge badge-algorithm">algorithm</span> 2605.22718</div>
+<div class="card-tags" style="margin-bottom:16px"><span class="tag">kv-cache</span><span class="tag">world-model</span><span class="tag">autoregressive-video-diffusion</span><span class="tag">retrieval</span><span class="tag">token-pruning</span></div>
+<div class="link-area" style="border-top:none;margin-top:0">
+<a href="/papers/2605.22718.html">← Synthesis</a>
+<a href="/overview/algorithm.html">← algorithm Survey</a>
+<a href="https://arxiv.org/abs/2605.22718" target="_blank">Source ↗</a>
+</div>
+<div class="detail-content">
+
+<h1 id="worldkv-efficient-world-memory-with-world-retrieval-and-compression-—-l2">WorldKV: Efficient World Memory with World Retrieval and Compression — L2 <a class="heading-anchor" href="#worldkv-efficient-world-memory-with-world-retrieval-and-compression-—-l2" aria-label="Link to worldkv-efficient-world-memory-with-world-retrieval-and-compression-—-l2">#</a></h1>
+
+<h2 id="1-tl-dr">1. TL;DR <a class="heading-anchor" href="#1-tl-dr" aria-label="Link to 1-tl-dr">#</a></h2>
+
+<p>Training-free KV-cache memory for autoregressive video world models: evicted</p>
+<p>chunks are stored, then view-relevant ones are retrieved by camera/action</p>
+<p>similarity (Eq. 4) and compressed via key-key cosine redundancy (Eq. 5).</p>
+<p>Matches full-KV fidelity at ~2× throughput; beats full-KV on an OOD model.</p>
+
+<h2 id="2-q1-q2-q3">2. Q1 / Q2 / Q3 <a class="heading-anchor" href="#2-q1-q2-q3" aria-label="Link to 2-q1-q2-q3">#</a></h2>
+
+<h3 id="q1-—-痛点-the-problem">Q1 — 痛点 (the problem) <a class="heading-anchor" href="#q1-—-痛点-the-problem" aria-label="Link to q1-—-痛点-the-problem">#</a></h3>
+
+<p>A persistent, explorable world requires that leaving a room and returning finds</p>
+<p>it unchanged. In autoregressive video diffusion models (causal attention + KV</p>
+<p>cache) the <em>only</em> mechanism carrying that long-term consistency is the KV</p>
+<p>cache itself — which the paper frames not as a buffer but as an **emergent</p>
+<p>world memory**: Matrix-Game-2.0, trained with a mere 6-frame sliding window,</p>
+<p>still reproduces previously-seen viewpoints when allowed to attend over its</p>
+<p>full history at inference.</p>
+
+<p>The problem is that preserving this memory with full-KV attention violates</p>
+<p>real-time constraints. Each frame emits 880–1,560 tokens; over a one-minute</p>
+<p>rollout the cache overflows GPU memory and attention cost grows linearly, so</p>
+<p>on LingBot-World-Fast FPS collapses from 8.87 to 3.61.</p>
+
+<p><img src="/assets/2605.22718/fig1.png" alt="Figure 1: emergent KV-cache memory"></p>
+
+<p>*Figure 1 — a short-window-trained model, when permitted full KV attention,</p>
+<p>regenerates earlier viewpoints faithfully.* This is the paper's founding</p>
+<p>observation: the memory is already latent in the cache; the task is to keep it</p>
+<p>affordably rather than to learn it.</p>
+
+<p><img src="/assets/2605.22718/fig2.png" alt="Figure 2: FPS degradation over rollout length"></p>
+
+<p><em>Figure 2 — throughput decay as the KV cache grows with rollout length.</em> It</p>
+<p>quantifies the cost side of the tradeoff: fidelity under full-KV is bought with</p>
+<p>a throughput cliff that breaks interactivity.</p>
+
+<h3 id="q2-—-方法-the-method">Q2 — 方法 (the method) <a class="heading-anchor" href="#q2-—-方法-the-method" aria-label="Link to q2-—-方法-the-method">#</a></h3>
+
+<p>Two complementary, training-free operations applied to a frozen pretrained</p>
+<p>model, both reading structure directly out of the existing KV cache:</p>
+
+<ol>
+<li><strong>World Retrieval</strong> — stores evicted KV chunks (GPU/CPU) and, at each step,</li>
+<p>reinserts the top-$k$ chunks whose stored camera/action state is closest to</p>
+<p>the current action, placing them in a dedicated "Retrieved" slot of the</p>
+<p>attention window. No re-encoding.</p>
+<li><strong>World Compression</strong> — within each 3-frame chunk, keeps the first frame as</li>
+<p>an anchor and prunes non-anchor tokens that are redundant with the anchor</p>
+<p>(high key-key cosine similarity), retaining only the novel 25%. This frees</p>
+<p>budget to retrieve roughly 2× more historical chunks.</p>
+</ul>
+
+<p><strong>核心技术壁垒 (the single hardest-to-replicate insight):</strong> that two <em>free</em></p>
+<p>geometric signals already present in a frozen model carry the needed memory</p>
+<p>structure — (a) attention mass concentrates on chunks whose **camera viewpoint</p>
+<p>overlaps** the current action, making camera/action distance a usable retrieval</p>
+<p>key without any learned scorer; and (b) <strong>key-key cosine similarity</strong> inside a</p>
+<p>chunk is not statistical noise but semantically marks newly-revealed spatial</p>
+<p>content and dynamic change, so the low-similarity tail is exactly the</p>
+<p>information worth keeping. The method is a thin orchestration over these two</p>
+<p>observations; the difficulty is knowing they hold and are robust enough to</p>
+<p>replace a trained memory module.</p>
+
+<h3 id="q3-—-结果-the-result">Q3 — 结果 (the result) <a class="heading-anchor" href="#q3-—-结果-the-result" aria-label="Link to q3-—-结果-the-result">#</a></h3>
+
+<p>On LingBot-World-Fast, WorldKV reaches LPIPS 0.455 / FID 75.644 at 4.78 FPS</p>
+<p>versus full-KV's 0.441 / 85.705 at 2.36 FPS — a ~2× speedup at near-equal</p>
+<p>perceptual fidelity and <em>better</em> distributional fidelity (FID). It also beats</p>
+<p>the trained baselines WorldPlay (8B) and Yume-1.5 (5B) on LPIPS and FID. On</p>
+<p>Matrix-Game-2.0 it beats full-KV on <strong>every</strong> metric, because that model's</p>
+<p>in-distribution window is only 6 frames and an unbounded cache is</p>
+<p>out-of-distribution — selective retrieval avoids "attention dilution."</p>
+
+<h2 id="3-架构-方法图">3. 架构 / 方法图 <a class="heading-anchor" href="#3-架构-方法图" aria-label="Link to 3-架构-方法图">#</a></h2>
+
+<p>The attention window is a fixed layout of four regions (18 latent frames</p>
+<p>total): <strong>Sink (3)</strong> visual anchors, <strong>Retrieved (9)</strong> chunks pulled back by</p>
+<p>Eq. 4, <strong>Recent (3)</strong> immediately-preceding frames, <strong>Denoising (3)</strong> the</p>
+<p>chunk under generation. Stored chunks $M$ live on GPU or CPU in <em>compressed</em></p>
+<p>form.</p>
+
+<p><img src="/assets/2605.22718/fig4.png" alt="Figure 4: combined WorldKV framework"></p>
+
+<p>*Paper's Figure 4 — (a) World Retrieval stores compressed chunks and retrieves</p>
+<p>view-relevant ones into the window at revisit time; (b) World Compression</p>
+<p>designates the first frame as anchor and prunes tokens redundant with it.*</p>
+<p>This is the load-bearing system diagram: compression happens once at</p>
+<p>store-time, retrieval happens at generate-time, and the attention window never</p>
+<p>grows beyond 18 frames regardless of rollout length.</p>
+
+<p><img src="/assets/2605.22718/fig3.png" alt="Figure 3: view-correspondence attention sparsity"></p>
+
+<p>*Figure 3 — attention concentrates on KV caches whose viewpoint overlaps the</p>
+<p>current action, not uniformly across history.* This is the empirical</p>
+<p>justification for using camera/action as the retrieval criterion: the model</p>
+<p>already behaves as if it retrieves by viewpoint, so an explicit camera-distance</p>
+<p>ranking just makes that selection affordable.</p>
+
+<div class="mermaid">
+flowchart LR
+  G[Generate chunk<br/>3 frames] --> C[Compress<br/>Eq. 5: keep anchor<br/>+ low-sim 25%]
+  C --> S[(Store chunk<br/>GPU/CPU)]
+  Q[Current action a_cur] --> R[Retrieve top-k<br/>Eq. 4: camera/action sim]
+  S --> R
+  R --> W[Attention window<br/>Sink | Retrieved | Recent | Denoising]
+  W --> G
+</div>
+
+<h2 id="4-作者证明">4. 作者证明 <a class="heading-anchor" href="#4-作者证明" aria-label="Link to 4-作者证明">#</a></h2>
+
+<p><strong>无形式化作者证明 — 仅实证.</strong> WorldKV offers no convergence theorem, no bound,</p>
+<p>and no formal guarantee that retrieval + pruning preserves memory; every claim</p>
+<p>is empirical. The desirable-but-absent guarantee would be a bound on</p>
+<p>reconstruction error as a function of the compression ratio $P$ and retrieval</p>
+<p>budget $k$ — e.g. that pruning the top-$(1-P)$ similarity tokens changes the</p>
+<p>attention output by at most some function of the residual key-key similarity.</p>
+<p>No such statement is attempted.</p>
+
+<p>What the paper does provide is <strong>definitional notation</strong> rather than proof.</p>
+
+<h3 id="notation-table">Notation table <a class="heading-anchor" href="#notation-table" aria-label="Link to notation-table">#</a></h3>
+
+<table>
+<tr><th>Symbol</th><th>Meaning</th></tr>
+<tr><td>$s_t \in \mathcal{S}$, $a_t \in \mathcal{A}$</td><td>visual state, action (camera pose / keyboard-mouse)</td></tr>
+<tr><td>$x^{1:N}$, $x^{<i}$</td><td>video frames; history before frame $i$</td></tr>
+<tr><td>$G_\theta$, $x_t^{(\sigma)}$, $\sigma$</td><td>transformer denoiser, noisy latent, noise level</td></tr>
+<tr><td>$K_{<t}, V_{<t}$</td><td>key/value caches over all previous frames</td></tr>
+<tr><td>$\mathcal{R}$, $k$, $M$</td><td>retrieved chunk set, retrieval budget (=3), stored chunk count</td></tr>
+<tr><td>$\text{sim}(\cdot,\cdot)$</td><td>relevance function (interchangeable)</td></tr>
+<tr><td>$s_j^{(f)}$, $T$</td><td>redundancy score of token $j$ in frame $f$; #anchor tokens</td></tr>
+<tr><td>$\mathbf{k}_j^{(f)}$, $\mathbf{k}_i^{(a)}$</td><td>key of non-anchor token $j$; key of anchor token $i$</td></tr>
+<tr><td>$P$</td><td>non-anchor retention fraction (=25%)</td></tr>
+</table>
+
+<h3 id="方程物理意义">方程物理意义 <a class="heading-anchor" href="#方程物理意义" aria-label="Link to 方程物理意义">#</a></h3>
+
+<ul>
+<li><strong>Transition</strong> $s_{t+1} \sim p(s_{t+1} \mid s_t, a_t)$ — interactive</li>
+<p>generation is an MDP; the next frame depends only on current state and action.</p>
+<li><strong>Factorization</strong> $p(x^{1:N}) = \prod_{i=1}^{N} p(x^i \mid x^{<i})$ —</li>
+<p>autoregressive dependence is what makes the KV cache the memory carrier.</p>
+<li><strong>Denoising</strong> $\hat{x}_t = G_\theta(x_t^{(\sigma)}, \sigma, K_{<t}, V_{<t})$</li>
+<p>— the cache enters the denoiser as the only history term; its unbounded</p>
+<p>growth is the bottleneck.</p>
+<li><strong>Retrieval</strong> $\mathcal{R} = \text{Top-}k(\text{sim}(\mathbf{a}_\text{cur}, \mathbf{a}_i) \mid i=1,\dots,M)$</li>
+<p>— pick the $k$ stored chunks most relevant to the current action.</p>
+<li><strong>Compression</strong> $s_j^{(f)} = \frac{1}{T}\sum_{i=1}^{T} \frac{\mathbf{k}_j^{(f)\top}\mathbf{k}_i^{(a)}}{\|\mathbf{k}_j^{(f)}\|\,\|\mathbf{k}_i^{(a)}\|}$</li>
+<p>— a token's redundancy is its mean cosine similarity to all anchor keys;</p>
+<p>high score ⇒ already represented by the anchor ⇒ prunable.</p>
+</ul>
+
+<h3 id="6-minimum-checks">6 minimum checks <a class="heading-anchor" href="#6-minimum-checks" aria-label="Link to 6-minimum-checks">#</a></h3>
+
+<ol>
+<li><strong>Dimensional sanity:</strong> $s_j^{(f)}$ is a mean of cosine similarities, so</li>
+<p>$s_j^{(f)}\in[-1,1]$; ranking by it to keep the bottom $P\%$ is well-posed.</p>
+<li><strong>Boundary — no compression:</strong> $P=100\%$ (3→3.0) recovers the full chunk;</li>
+<p>Table 2 confirms it is a valid upper fidelity reference.</p>
+<li><strong>Boundary — anchor only:</strong> $P=0\%$ (3→1.0) keeps only the anchor; Table 2</li>
+<p>shows it is clearly insufficient, so some non-anchor tokens are load-bearing.</p>
+<li><strong>Monotonicity (claimed, not proven):</strong> Figure 8 shows fidelity generally</li>
+<p>rises with retrieved-chunk count $k$ — but Table 2-lower's 9→3 row shows</p>
+<p>over-aggressive <em>compression</em> breaks it, so the two knobs trade off.</p>
+<li><strong>Window invariance:</strong> the four-region window stays 18 frames for any</li>
+<p>rollout length, so attention cost is $O(1)$ in $t$ — the real-time claim's</p>
+<p>core.</p>
+<li><strong>Agnosticism check:</strong> $\text{sim}(\cdot,\cdot)$ is instantiated two ways</li>
+<p>(camera/action, query-based) and Table 3 shows both beat sliding-window,</p>
+<p>supporting the "retrieval-algorithm agnostic" framing while identifying</p>
+<p>camera/action as strictly better.</p>
+</ul>
+
+<h2 id="5-实验与数据">5. 实验与数据 <a class="heading-anchor" href="#5-实验与数据" aria-label="Link to 5-实验与数据">#</a></h2>
+
+<p>Benchmark: 60 scene-trajectory pairs with deliberate revisits, forward-backward</p>
+<p>traversal, and loop closures. Base models: LingBot-World-Fast (14B, 4×B200) and</p>
+<p>Matrix-Game-2.0 (1.3B, 4×H200). Metrics: PSNR/SSIM ↑, LPIPS/FID ↓, FPS ↑.</p>
+
+<p><img src="/assets/2605.22718/tab1.png" alt="Table 1: quantitative comparison"></p>
+
+<p>*Table 1 — main comparison against trained baselines and sliding-window /</p>
+<p>full-KV references.* The two load-bearing reads: on LingBot, WorldKV trades a</p>
+<p>hair of LPIPS (0.455 vs full-KV 0.441) for a ~2× FPS gain (4.78 vs 2.36) and a</p>
+<p><em>better</em> FID (75.644 vs 85.705); on Matrix-Game-2.0, WorldKV dominates full-KV</p>
+<p>on all four fidelity metrics (LPIPS 0.462 vs 0.529, FID 93.561 vs 124.912) —</p>
+<p>the headline surprise, explained by full-KV being OOD for a 6-frame-trained</p>
+<p>model.</p>
+
+<p><img src="/assets/2605.22718/tab2.png" alt="Table 2: compression ablations"></p>
+
+<p><em>Table 2 — intra-chunk ratio (upper) and inter-chunk coverage (lower).</em> Upper:</p>
+<p>anchor-only (3→1.0) is poor and gains saturate past 3→1.5–2.0, so ~25%</p>
+<p>non-anchor retention captures nearly all the value — implying >75% of</p>
+<p>non-anchor tokens are genuinely redundant. Lower: 6→3 (compress 6 chunks into a</p>
+<p>3-chunk budget) beats both 3→3 (narrow coverage) and 9→3 (over-compressed),</p>
+<p>pinpointing a sweet spot where <em>coverage</em> matters more than per-chunk fidelity</p>
+<p>until compression starts deleting discriminative tokens.</p>
+
+<p><img src="/assets/2605.22718/tab3.png" alt="Table 3: retrieval-algorithm ablation"></p>
+
+<p><em>Table 3 — camera/action vs query-based retrieval vs sliding window.</em></p>
+<p>Camera/action-based retrieval is best on both models (LPIPS 0.455/0.462), query</p>
+<p>-based is a competitive runner-up (0.490/0.488), and both crush sliding-window</p>
+<p>(0.581/0.594) — the retrieval mechanism, not the specific scorer, is what</p>
+<p>matters, with geometry edging out attention scores.</p>
+
+<p><img src="/assets/2605.22718/fig8.png" alt="Figure 8: retrieval-count effect"></p>
+
+<p><em>Figure 8 — fidelity rises as more past chunks are retrieved.</em> This is the</p>
+<p>direct motivation for World Compression: since more retrieved chunks help, and</p>
+<p>the window budget is fixed, compressing chunks to fit ~2× more of them is a net</p>
+<p>win.</p>
+
+<p><img src="/assets/2605.22718/fig7.png" alt="Figure 7: key-key similarity visualization"></p>
+
+<p>*Figure 7 — yellow marks the lowest-12.5%-similarity tokens in the 2nd/3rd</p>
+<p>frames.* These retained tokens visually coincide with newly-revealed regions</p>
+<p>under camera motion and dynamic object change — evidence that key-key cosine</p>
+<p>carries structured spatial-novelty meaning, which is the entire premise of</p>
+<p>Eq. 5.</p>
+
+<p><img src="/assets/2605.22718/fig6.png" alt="Figure 6: selective retrieval vs full KV"></p>
+
+<p><em>Figure 6 — same viewpoint revisited across a long rollout.</em> WorldKV preserves</p>
+<p>scene-specific detail more faithfully than full-KV on repeated visits,</p>
+<p>illustrating the "attention dilution" mechanism: spreading attention over all</p>
+<p>history indiscriminately weakens the few truly relevant chunks.</p>
+
+<h2 id="6-论证链">6. 论证链 <a class="heading-anchor" href="#6-论证链" aria-label="Link to 6-论证链">#</a></h2>
+
+<table>
+<tr><th>#</th><th>Step</th><th>Support (paper-internal)</th></tr>
+<tr><td>1</td><td>The KV cache already encodes recoverable long-term memory, even in a short-window-trained model.</td><td>Figure 1: Matrix-Game-2.0 reproduces earlier viewpoints under full-KV attention.</td></tr>
+<tr><td>2</td><td>But full-KV attention is unaffordable — cost and footprint grow linearly with rollout length.</td><td>Figure 2 / §3: 880–1,560 tokens/frame; FPS 8.87→3.61 over one minute.</td></tr>
+<tr><td>3</td><td>Attention is sparse: it concentrates on chunks whose viewpoint overlaps the current action.</td><td>Figure 3: view-correspondence attention pattern.</td></tr>
+<tr><td>4</td><td>Therefore retrieve only view-relevant chunks by camera/action similarity (Eq. 4), keeping the window fixed-size.</td><td>Table 3: camera/action retrieval ≫ sliding window; Figure 8: more retrieved chunks → better fidelity.</td></tr>
+<tr><td>5</td><td>Within a chunk, high key-key cosine similarity marks tokens redundant with the anchor; the low-similarity tail is novel content.</td><td>Figure 7: low-sim tokens coincide with newly-revealed / dynamic regions.</td></tr>
+<tr><td>6</td><td>Pruning redundant tokens (Eq. 5, keep 25%) frees budget to retrieve ~2× more chunks within the fixed window.</td><td>Table 2-lower: 6→3 beats 3→3; Table 2-upper: 3→1.5 recovers near-full fidelity.</td></tr>
+<tr><td>7</td><td>The combined training-free system matches/exceeds full-KV fidelity at ~2× throughput, and beats full-KV outright when the cache is OOD.</td><td>Table 1: LingBot 4.78 vs 2.36 FPS at comparable fidelity; Matrix-Game-2.0 wins all metrics.</td></tr>
+</table>
+
+<h2 id="7-实现-cross-reference">7. 实现 cross-reference <a class="heading-anchor" href="#7-实现-cross-reference" aria-label="Link to 7-实现-cross-reference">#</a></h2>
+
+<p><strong>[实现未公开]</strong> — no code release or <code>file:line</code> citations are available from</p>
+<p>the L1; the following are the easy-to-miss implementation details to reproduce.</p>
+
+<ul>
+<li><strong>核心技术壁垒 (reprise):</strong> the method rests on two free geometric signals in</li>
+<p>a frozen model — camera/action distance as a retrieval key, and key-key</p>
+<p>cosine similarity as a per-token novelty score. Reproduction risk is not the</p>
+<p>orchestration (a fixed 4-region window with store/retrieve) but trusting that</p>
+<p>these signals are robust enough to stand in for a trained memory module; the</p>
+<p>paper's evidence for that is Figure 3 (retrieval signal) and Figure 7</p>
+<p>(compression signal).</p>
+</ul>
+
+<ul>
+<li><strong>关键实现细节 1 — layer-wise independent compression:</strong> Eq. 5 is applied</li>
+<p><em>per transformer layer</em>; each layer keeps its own distinctive-token set, so</p>
+<p>the retained token indices differ across layers. A naive single-mask-for-all</p>
+<p>-layers implementation will underperform.</p>
+</ul>
+
+<ul>
+<li><strong>关键实现细节 2 — compress-then-store ordering & distance normalization:</strong></li>
+<p>chunks are compressed <em>before</em> being stored, so retrieval incurs no</p>
+<p>re-encoding. For camera retrieval, translation (L2) and rotation (geodesic)</p>
+<p>distances are each normalized across the candidate set <em>then summed</em>; for</p>
+<p>discrete WASD/mouse actions they are accumulated into pseudo-translation /</p>
+<p>pseudo-rotation vectors before the same normalized-distance ranking. Skipping</p>
+<p>the per-set normalization lets one component dominate the ranking.</p>
+</ul>
+
+<ul>
+<li><strong>Transfer note:</strong> Appendix E applies WorldKV zero-shot to Inspatio-World, a</li>
+<p>video-to-video 4D model, restoring revisit consistency with no fine-tuning —</p>
+<p>evidence the two signals generalize beyond the two primary benchmarks.</p>
+</ul>
+
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({startOnLoad:true, theme:'neutral'});</script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  renderMathInElement(document.body, {
+    delimiters: [
+      {left: "$$", right: "$$", display: true},
+      {left: "$", right: "$", display: false}
+    ]
+  });
+});
+</script>
+<script>/* Client-side search with autocomplete + category/year filter + histogram */
+
+document.addEventListener('DOMContentLoaded', function() {
+  var searchBox = document.querySelector('.search-box');
+  var catBtns = document.querySelectorAll('.cat-btn');
+  var cards = document.querySelectorAll('.card:not(.survey-card)');
+  // no more cat-section divs; all cards are in a flat list sorted by date
+  var activeCategory = 'all';
+  var activeYear = 'all';
+
+  // === Card filtering ===
+  function filterCards() {
+    var query = (searchBox ? searchBox.value : '').toLowerCase();
+    cards.forEach(function(card) {
+      var text = card.textContent.toLowerCase();
+      var cat = card.dataset.category || '';
+      var date = card.dataset.date || '';
+      var year = date.substring(0, 4);
+      var matchesSearch = !query || text.includes(query);
+      var matchesCat = activeCategory === 'all' || cat === activeCategory;
+      var matchesYear = activeYear === 'all' || year === activeYear;
+      card.style.display = (matchesSearch && matchesCat && matchesYear) ? '' : 'none';
+    });
+    // flat list, no section visibility toggling needed
+    updateHistogram();
+  }
+
+  if (searchBox) searchBox.addEventListener('input', function() {
+    filterCards();
+    showAutocomplete();
+  });
+
+  catBtns.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      catBtns.forEach(function(b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      activeCategory = btn.dataset.category || 'all';
+      activeYear = 'all';
+      filterCards();
+    });
+  });
+
+  // === Autocomplete dropdown ===
+  var dropdown = null;
+  function createDropdown() {
+    dropdown = document.createElement('div');
+    dropdown.className = 'autocomplete-dropdown';
+    dropdown.style.display = 'none';
+    if (searchBox) searchBox.parentNode.style.position = 'relative';
+    if (searchBox) searchBox.parentNode.appendChild(dropdown);
+  }
+  if (searchBox) createDropdown();
+
+  function showAutocomplete() {
+    if (!dropdown || !searchBox || !window.KB_ENTITIES) return;
+    var q = searchBox.value.toLowerCase().trim();
+    if (q.length < 1) { dropdown.style.display = 'none'; return; }
+
+    var matches = KB_ENTITIES.filter(function(e) {
+      return e.title.toLowerCase().includes(q) ||
+             e.id.toLowerCase().includes(q) ||
+             e.category.toLowerCase().includes(q) ||
+             (e.tags || []).some(function(t) { return t.toLowerCase().includes(q); });
+    }).slice(0, 8);
+
+    if (matches.length === 0) { dropdown.style.display = 'none'; return; }
+
+    dropdown.innerHTML = matches.map(function(e) {
+      var badge = '<span class="badge badge-' + e.category + '">' + e.category + '</span>';
+      return '<div class="ac-item" data-id="' + e.id + '">' +
+        badge + ' <strong>' + e.title.substring(0, 60) + '</strong>' +
+        ' <span style="color:#999;font-size:0.8em">' + (e.date || '') + '</span></div>';
+    }).join('');
+    dropdown.style.display = 'block';
+
+    dropdown.querySelectorAll('.ac-item').forEach(function(item) {
+      item.addEventListener('click', function() {
+        var eid = item.dataset.id;
+        window.location.href = '/papers/' + eid + '/detail.html';
+      });
+    });
+  }
+
+  document.addEventListener('click', function(e) {
+    if (dropdown && !dropdown.contains(e.target) && e.target !== searchBox) {
+      dropdown.style.display = 'none';
+    }
+  });
+  if (searchBox) searchBox.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') dropdown.style.display = 'none';
+  });
+
+  // === Histogram ===
+  var histChart = document.getElementById('histChart');
+  var histTabs = document.querySelectorAll('.hist-tab');
+  var histMode = 'category';
+
+  if (histChart) {
+    var catData = JSON.parse(histChart.dataset.category || '{}');
+    var yearData = JSON.parse(histChart.dataset.year || '{}');
+
+    histTabs.forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        histTabs.forEach(function(t) { t.classList.remove('active'); });
+        tab.classList.add('active');
+        histMode = tab.dataset.mode;
+        updateHistogram();
+      });
+    });
+
+    updateHistogram();
+  }
+
+  function updateHistogram() {
+    if (!histChart) return;
+
+    // Recount from visible cards
+    var visibleCards = document.querySelectorAll('.card:not(.survey-card):not([style*="display: none"])');
+    var counts = {};
+
+    if (histMode === 'category') {
+      visibleCards.forEach(function(c) {
+        var cat = c.dataset.category || '?';
+        counts[cat] = (counts[cat] || 0) + 1;
+      });
+    } else {
+      visibleCards.forEach(function(c) {
+        var d = c.dataset.date || '';
+        var y = d.substring(0, 4) || '?';
+        counts[y] = (counts[y] || 0) + 1;
+      });
+    }
+
+    var entries = Object.entries(counts).sort(function(a, b) { return b[1] - a[1]; });
+    var max = entries.length > 0 ? entries[0][1] : 1;
+
+    var colors = {
+      algorithm:'#059669', kernel:'#d97706', framework:'#2563eb',
+      model:'#7c3aed', agent:'#dc2626', cluster:'#0891b2',
+      hardware:'#4b5563', code:'#64748b'
+    };
+
+    histChart.innerHTML = entries.map(function(e) {
+      var label = e[0];
+      var count = e[1];
+      var pct = Math.round(count / max * 100);
+      var color = colors[label] || 'var(--accent)';
+      return '<div class="hist-row" data-label="' + label + '">' +
+        '<span class="hist-label">' + label + '</span>' +
+        '<div class="hist-bar-wrap"><div class="hist-bar" style="width:' + pct + '%;background:' + color + '"></div></div>' +
+        '<span class="hist-count">' + count + '</span></div>';
+    }).join('');
+
+    // Click histogram bar to filter
+    histChart.querySelectorAll('.hist-row').forEach(function(row) {
+      row.style.cursor = 'pointer';
+      row.addEventListener('click', function() {
+        var label = row.dataset.label;
+        if (histMode === 'category') {
+          activeCategory = (activeCategory === label) ? 'all' : label;
+          activeYear = 'all';
+          catBtns.forEach(function(b) {
+            b.classList.toggle('active', b.dataset.category === activeCategory || (activeCategory === 'all' && b.dataset.category === 'all'));
+          });
+        } else {
+          activeYear = (activeYear === label) ? 'all' : label;
+        }
+        filterCards();
+      });
+    });
+  }
+});
+</script>
+</body>
+</html>
